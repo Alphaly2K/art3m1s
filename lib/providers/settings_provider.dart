@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Platform;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/render_backend.dart';
 import '../models/host_ui_theme.dart';
 import '../models/translation_settings.dart';
 import '../services/logger.dart';
@@ -21,7 +21,8 @@ class SettingsState {
   final bool debugOverlay;
   final bool showFps;
   final bool mobileTouchpadEnabled;
-  // Apple: 3 = native Metal; Android: 2 = native Vulkan; 1 = reference GL.
+  // Apple: 3 = native Metal; Android: 1 = ANGLE/OpenGL ES;
+  // Android 2 = experimental native Vulkan.
   final int backend;
   final HostUiTheme hostUiTheme;
   final TranslationSettings translation;
@@ -76,17 +77,7 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
 
   Future<void> get ready => _ready.future;
 
-  int getDefaultBackend() {
-    if (Platform.isIOS || Platform.isMacOS) {
-      return 3; // Metal
-    } else {
-      if (Platform.isAndroid) {
-        return 2; // Native Vulkan
-      } else {
-        return 2; // Vulkan
-      }
-    }
-  }
+  int getDefaultBackend() => defaultBackend();
 
   Future<void> _load() async {
     try {
