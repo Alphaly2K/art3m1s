@@ -43,25 +43,11 @@ class LibraryActions {
   Future<void> pickDirectory() async {
     final path = await _pickImportDirectory();
     if (path == null || !context.mounted) return;
-    final probe = GameImporter.probeGameFolder(path);
-    if (probe.projects.isEmpty && probe.pfsArchives.isEmpty) {
+    final games = _discoverGames(path);
+    if (games.isEmpty) {
       notify(context, '所选目录中没有可识别的游戏项目');
       return;
     }
-    final games = [
-      for (final path in probe.projects)
-        DiscoveredGame(
-          name: _directoryDisplayName(path),
-          path: path,
-          source: GameSource.directory.name,
-        ),
-      for (final path in probe.pfsArchives)
-        DiscoveredGame(
-          name: _pfsDisplayName(path),
-          path: path,
-          source: GameSource.pfsArchive.name,
-        ),
-    ];
     if (games.length == 1) {
       await _addDiscoveredGame(games.single);
       return;
@@ -162,7 +148,9 @@ class LibraryActions {
     Log.info('[Library] 开始扫描 iOS App 游戏目录');
     final root = await GameImporter.prepareIosAppFolders();
     Log.info('[Library] 游戏目录已准备: ${root ?? 'unknown'}');
-    final games = await GameImporter.scanIosAppGamesFolder();
+    final games = root == null
+        ? const <DiscoveredGame>[]
+        : _discoverGames('$root${Platform.pathSeparator}Games');
     Log.info('[Library] 扫描到 ${games.length} 个候选游戏');
     if (!context.mounted) return;
 
@@ -406,6 +394,24 @@ class LibraryActions {
       return GameImporter.detectDirectoryEngine(path);
     }
     return GameEngineKind.art3m1s;
+  }
+
+  List<DiscoveredGame> _discoverGames(String path) {
+    final probe = GameImporter.probeGameFolder(path);
+    return [
+      for (final project in probe.projects)
+        DiscoveredGame(
+          name: _directoryDisplayName(project),
+          path: project,
+          source: GameSource.directory.name,
+        ),
+      for (final archive in probe.pfsArchives)
+        DiscoveredGame(
+          name: _pfsDisplayName(archive),
+          path: archive,
+          source: GameSource.pfsArchive.name,
+        ),
+    ];
   }
 
   String _pfsDisplayName(String path) => path

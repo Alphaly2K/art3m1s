@@ -28,12 +28,6 @@ class DiscoveredGame {
   final String source;
 
   bool get isPfsArchive => source == 'pfsArchive';
-
-  factory DiscoveredGame.fromMap(Map<dynamic, dynamic> map) => DiscoveredGame(
-    name: map['name'] as String? ?? '',
-    path: map['path'] as String? ?? '',
-    source: map['source'] as String? ?? '',
-  );
 }
 
 /// 统一的游戏导入:全平台均为「选择目录 → 探测 → 原地入库」,不再复制。
@@ -113,23 +107,6 @@ class GameImporter {
     } on PlatformException catch (e) {
       Log.error('[GameImporter] prepareIosAppFolders 失败: ${e.message}');
       return null;
-    }
-  }
-
-  static Future<List<DiscoveredGame>> scanIosAppGamesFolder() async {
-    if (!Platform.isIOS) return const [];
-    try {
-      final raw = await _nativeChannel.invokeMethod<List<dynamic>>(
-        'scanIosAppGamesFolder',
-      );
-      return (raw ?? const [])
-          .whereType<Map<dynamic, dynamic>>()
-          .map(DiscoveredGame.fromMap)
-          .where((game) => game.path.isNotEmpty)
-          .toList();
-    } on PlatformException catch (e) {
-      Log.error('[GameImporter] scanIosAppGamesFolder 失败: ${e.message}');
-      return const [];
     }
   }
 
@@ -566,19 +543,19 @@ class GameImporter {
         .whereType<Directory>()
         .where((entry) => _basename(entry.path).toLowerCase() == 'data')
         .firstOrNull;
-    if (!rootPair &&
-        !names.contains('select.ini') &&
-        !(hasGameexe && data != null)) {
+    if (!rootPair && !names.contains('select.ini') && data == null) {
       return false;
     }
     final probe = _siglusProbe;
     if (probe != null) return probe.probeProject(root.path);
-    return rootPair ||
-        (hasGameexe &&
-            data != null &&
-            data.listSync().whereType<File>().any(
-              (entry) => _basename(entry.path).toLowerCase() == 'scene.pck',
-            ));
+    if (rootPair || data == null) return rootPair;
+    final dataNames = data
+        .listSync()
+        .whereType<File>()
+        .map((entry) => _basename(entry.path).toLowerCase())
+        .toSet();
+    return dataNames.contains('scene.pck') &&
+        (hasGameexe || dataNames.any(_gameexeNames.contains));
   }
 
   static final _gameexeNames = {

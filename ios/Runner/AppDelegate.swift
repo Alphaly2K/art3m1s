@@ -37,12 +37,6 @@ import UIKit
         } catch {
           result(FlutterError(code: "PREPARE_FOLDERS_FAILED", message: error.localizedDescription, details: nil))
         }
-      case "scanIosAppGamesFolder":
-        do {
-          result(try self.scanIosAppGamesFolder())
-        } catch {
-          result(FlutterError(code: "SCAN_GAMES_FAILED", message: error.localizedDescription, details: nil))
-        }
       default:
         result(FlutterMethodNotImplemented)
       }
@@ -135,76 +129,11 @@ import UIKit
       .appendingPathComponent("Art3m1s", isDirectory: true)
   }
 
-  private func appGamesURL() throws -> URL {
-    try ensureAppFolders().appendingPathComponent("Games", isDirectory: true)
-  }
-
-  private func scanIosAppGamesFolder() throws -> [[String: String]] {
-    let games = try appGamesURL()
-    let fm = FileManager.default
-    guard let enumerator = fm.enumerator(
-      at: games,
-      includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
-      options: [.skipsHiddenFiles]
-    ) else {
-      return []
-    }
-
-    var seen = Set<String>()
-    var found: [[String: String]] = []
-    for case let url as URL in enumerator {
-      let name = url.lastPathComponent
-      // Siglus 需要 Scene.pck 和 Gameexe.dat/ini 同在工程根目录。
-      let isSiglusMarker = name.caseInsensitiveCompare("scene.pck") == .orderedSame &&
-        (try? fm.contentsOfDirectory(atPath: url.deletingLastPathComponent().path))?
-          .contains(where: { $0.caseInsensitiveCompare("gameexe.dat") == .orderedSame ||
-            $0.caseInsensitiveCompare("gameexe.ini") == .orderedSame }) == true
-      let isProjectMarker =
-        name.caseInsensitiveCompare("system.ini") == .orderedSame ||
-        name.lowercased().hasSuffix(".hcb") ||
-        isSiglusMarker ||
-        name.caseInsensitiveCompare("startup.tjs") == .orderedSame ||
-        name.lowercased().hasSuffix(".xp3")
-      if isProjectMarker {
-        let projectDir = url.deletingLastPathComponent()
-        if seen.insert(projectDir.path).inserted {
-          found.append([
-            "name": projectDir.lastPathComponent,
-            "path": projectDir.path,
-            "source": "directory",
-          ])
-        }
-      } else if Self.isBasePfsName(name) {
-        if seen.insert(url.path).inserted {
-          found.append([
-            "name": Self.displayName(forPfs: name),
-            "path": url.path,
-            "source": "pfsArchive",
-          ])
-        }
-      }
-    }
-
-    return found.sorted {
-      ($0["name"] ?? "").localizedStandardCompare($1["name"] ?? "") == .orderedAscending
-    }
-  }
-
   private func excludeFromBackup(_ url: URL) throws {
     var mutableURL = url
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
     try mutableURL.setResourceValues(values)
-  }
-
-  private static func isBasePfsName(_ name: String) -> Bool {
-    let lower = name.lowercased()
-    return lower.hasSuffix(".pfs") && lower.range(of: #"(?i)\.pfs\.\d{3}$"#, options: .regularExpression) == nil
-  }
-
-  private static func displayName(forPfs name: String) -> String {
-    name.range(of: #"(?i)\.pfs$"#, options: .regularExpression)
-      .map { String(name[..<$0.lowerBound]) } ?? name
   }
 }
 

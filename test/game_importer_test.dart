@@ -99,22 +99,19 @@ void main() {
     );
   });
 
-  test(
-    'Siglus can keep its scene archive in Data with a localized Gameexe',
-    () {
-      final game = Directory.systemTemp.createTempSync('art3m1s_siglus_data_');
-      addTearDown(() => game.deleteSync(recursive: true));
-      Directory.fromUri(game.uri.resolve('Data/')).createSync();
-      File.fromUri(game.uri.resolve('Data/Scene.pck')).writeAsBytesSync([1]);
-      File.fromUri(game.uri.resolve('GameexeEN.ini')).writeAsStringSync('');
+  test('Siglus Data bootstrap files are discovered at the game root', () {
+    final game = Directory.systemTemp.createTempSync('art3m1s_siglus_data_');
+    addTearDown(() => game.deleteSync(recursive: true));
+    Directory.fromUri(game.uri.resolve('Data/')).createSync();
+    File.fromUri(game.uri.resolve('Data/Scene.pck')).writeAsBytesSync([1]);
+    File.fromUri(game.uri.resolve('Data/GameexeEN.ini')).writeAsStringSync('');
 
-      expect(GameImporter.discoverUnpackedProjects(game.path), [game.path]);
-      expect(
-        GameImporter.detectDirectoryEngine(game.path),
-        GameEngineKind.siglus,
-      );
-    },
-  );
+    expect(GameImporter.discoverUnpackedProjects(game.path), [game.path]);
+    expect(
+      GameImporter.detectDirectoryEngine(game.path),
+      GameEngineKind.siglus,
+    );
+  });
 
   test(
     'Sena archives need an engine marker and take priority over system.ini',
