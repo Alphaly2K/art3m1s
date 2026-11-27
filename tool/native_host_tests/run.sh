@@ -17,3 +17,8 @@ xcrun swiftc -parse-as-library -module-cache-path "$test_dir/Modules" \
   "$sources/Services/NativeTranslationService.swift" \
   tool/native_host_tests/HostTests.swift -o "$test_dir/host-tests"
 "$test_dir/host-tests"
+
+xcrun swiftc -parse-as-library -module-cache-path "$test_dir/Modules" \
+  macos/Runner/ArtemisV2/GaplessBgm.swift tool/native_host_tests/GaplessBgmTests.swift \
+  -o "$test_dir/gapless-bgm-tests"
+"$test_dir/gapless-bgm-tests"

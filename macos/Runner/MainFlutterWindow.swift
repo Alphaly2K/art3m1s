@@ -6,6 +6,7 @@ import macos_window_utils
 
 class MainFlutterWindow: NSWindow {
   private var sharedTextureHost: Art3m1sSharedTextureHost?
+  private var gaplessBgm: GaplessBgmHost?
   private var artemisV2: ArtemisFlutterHost?
   private var fullScreenLocked = false
   private var fullScreenTransition: UUID?
@@ -118,6 +119,7 @@ class MainFlutterWindow: NSWindow {
     let textureRegistrar = macOSWindowUtilsViewController.flutterViewController.registrar(
       forPlugin: "Art3m1sSharedTexture"
     )
+    gaplessBgm = GaplessBgmHost(messenger: textureRegistrar.messenger)
     registerDesktopWindow(messenger: textureRegistrar.messenger)
     KrkrProjectFiles.register(messenger: textureRegistrar.messenger)
     registerUpscaling(messenger: textureRegistrar.messenger, registry: textureRegistrar.textures)

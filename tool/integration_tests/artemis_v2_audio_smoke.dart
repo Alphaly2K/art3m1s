@@ -109,13 +109,17 @@ Future<void> _run(Directory root, _AudioProbe probe) async {
       throw StateError('Could not load the audio project.');
     }
 
-    await until('A/B playback', () => probe.resumed.length == 2);
-    final [intro, loop] = probe.resumed;
-    await until('B segment loop', () => probe.wrapped(loop));
+    await until('A/B playback', () => probe.resumed.length == 1);
+    final loop = probe.resumed.single;
+    if (!loop.startsWith('native:')) {
+      throw StateError(
+        'The intro and loop were not queued on the native track.',
+      );
+    }
 
     final beforeCrossfade = probe.calls.length;
     await decide();
-    await until('crossfade start', () => probe.resumed.length == 3);
+    await until('crossfade start', () => probe.resumed.length == 2);
     final next = probe.resumed.last;
     await until('crossfade gain ramps', () {
       final changes = probe.calls.skip(beforeCrossfade);
@@ -132,14 +136,12 @@ Future<void> _run(Directory root, _AudioProbe probe) async {
 
     final players = [loop, next];
     Future<void> checkPaused(String phase) async {
-      final frozenPositions = await Future.wait(players.map(probe.position));
+      final frozenPosition = await probe.position(next);
       final frozenCalls = probe.calls.length;
       await Future<void>.delayed(const Duration(milliseconds: 250));
-      for (final (index, player) in players.indexed) {
-        final position = await probe.position(player);
-        if ((position - frozenPositions[index]).abs() > 30) {
-          throw StateError('A player advanced during $phase.');
-        }
+      final position = await probe.position(next);
+      if ((position - frozenPosition).abs() > 30) {
+        throw StateError('A player advanced during $phase.');
       }
       if (probe.calls
           .skip(frozenCalls)
@@ -178,18 +180,22 @@ Future<void> _run(Directory root, _AudioProbe probe) async {
       () => probe.disposed.contains(next),
       timeout: const Duration(milliseconds: 1500),
     );
-    if (!probe.calls.skip(beforeStop).any(
-      (call) =>
-          call.player == next && call.method == 'setVolume' && call.value == 0,
-    )) {
+    if (!probe.calls
+        .skip(beforeStop)
+        .any(
+          (call) =>
+              call.player == next &&
+              call.method == 'setVolume' &&
+              call.value == 0,
+        )) {
       throw StateError('The replacement BGM fade did not reach zero volume.');
     }
-    if (probe.disposed.contains(loop) || probe.disposed.contains(intro)) {
+    if (probe.disposed.contains(loop)) {
       throw StateError('The outgoing BGM was retired before allsoundstop.');
     }
     await decide();
-    await until('stop all', () => probe.disposed.length == 3);
-    if (probe.disposed.toSet().length != 3 ||
+    await until('stop all', () => probe.disposed.length == 2);
+    if (probe.disposed.toSet().length != 2 ||
         runtime.windowTitle.value != 'all_stop') {
       throw StateError('The script or the outgoing players did not finish.');
     }
@@ -209,13 +215,17 @@ Future<void> _run(Directory root, _AudioProbe probe) async {
       timeout: const Duration(milliseconds: 1500),
     );
     if (!probe.disposed.contains(effect) ||
-        !probe.calls.skip(beforeEffectStop).any(
-          (call) =>
-              call.player == effect &&
-              call.method == 'setVolume' &&
-              call.value == 0,
-        )) {
-      throw StateError('The script resumed before the fading sound was released.');
+        !probe.calls
+            .skip(beforeEffectStop)
+            .any(
+              (call) =>
+                  call.player == effect &&
+                  call.method == 'setVolume' &&
+                  call.value == 0,
+            )) {
+      throw StateError(
+        'The script resumed before the fading sound was released.',
+      );
     }
   } finally {
     await runtime.close();
@@ -247,46 +257,35 @@ class _AudioProbe extends BinaryMessenger {
     return position;
   }
 
-  bool wrapped(String player) {
-    var previous = 0;
-    for (final call in calls) {
-      if (call.player != player || call.method != 'getCurrentPosition') {
-        continue;
-      }
-      final position = call.value!.toInt();
-      if (previous - position > 150) return true;
-      previous = position;
-    }
-    return false;
-  }
-
   @override
   Future<ByteData?>? send(String channel, ByteData? message) {
     final result = delegate.send(channel, message);
-    if (channel != 'xyz.luan/audioplayers' ||
+    final native = channel == 'art3m1s/gapless_bgm';
+    if ((!native && channel != 'xyz.luan/audioplayers') ||
         result == null ||
         message == null) {
       return result;
     }
     const codec = StandardMethodCodec();
     final call = codec.decodeMethodCall(message);
-    final player = (call.arguments as Map)['playerId'] as String;
+    final args = call.arguments as Map;
+    final player = native ? 'native:${args['id']}' : args['playerId'] as String;
     return result.then((reply) {
       if (reply == null) return reply;
       try {
         final value = codec.decodeEnvelope(reply);
         switch (call.method) {
-          case 'resume':
+          case 'resume' || 'play':
             resumed.add(player);
           case 'pause':
             paused.add(player);
           case 'dispose':
             disposed.add(player);
-          case 'setVolume':
+          case 'setVolume' || 'volume':
             calls.add((
-              method: call.method,
+              method: 'setVolume',
               player: player,
-              value: call.arguments['volume'] as num,
+              value: args[native ? 'value' : 'volume'] as num,
             ));
           case 'getCurrentPosition' when value is num:
             calls.add((method: call.method, player: player, value: value));

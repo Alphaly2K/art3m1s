@@ -33,6 +33,7 @@
 		A13C0DE00000000000000011 /* ArtemisMacSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = A13C0DE00000000000000013 /* ArtemisMacSession.swift */; };
 		A13C0DE00000000000000012 /* ArtemisFlutterHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = A13C0DE00000000000000014 /* ArtemisFlutterHost.swift */; };
 		A13C0DE00000000000000015 /* ArtemisLegacyMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = A13C0DE00000000000000016 /* ArtemisLegacyMedia.swift */; };
+		A13C0DE00000000000000017 /* GaplessBgm.swift in Sources */ = {isa = PBXBuildFile; fileRef = A13C0DE00000000000000018 /* GaplessBgm.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 		B4682CEF7ECDB69F9D58287D /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 02E6FD92EE7ED15CB59FE6F4 /* Pods_Runner.framework */; };
 		D3C55106FFFF94101838FCF6 /* Pods_RunnerTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AE9B327542228360501EC75B /* Pods_RunnerTests.framework */; };
@@ -88,6 +89,7 @@
 		A13C0DE00000000000000013 /* ArtemisMacSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtemisV2/ArtemisMacSession.swift; sourceTree = "<group>"; };
 		A13C0DE00000000000000014 /* ArtemisFlutterHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtemisV2/ArtemisFlutterHost.swift; sourceTree = "<group>"; };
 		A13C0DE00000000000000016 /* ArtemisLegacyMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtemisV2/ArtemisLegacyMedia.swift; sourceTree = "<group>"; };
+		A13C0DE00000000000000018 /* GaplessBgm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtemisV2/GaplessBgm.swift; sourceTree = "<group>"; };
 		33CEB47222A05771004F2AC0 /* Flutter-Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Flutter-Debug.xcconfig"; sourceTree = "<group>"; };
 		33CEB47422A05771004F2AC0 /* Flutter-Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Flutter-Release.xcconfig"; sourceTree = "<group>"; };
 		33CEB47722A0578A004F2AC0 /* Flutter-Generated.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = "Flutter-Generated.xcconfig"; path = "ephemeral/Flutter-Generated.xcconfig"; sourceTree = "<group>"; };
@@ -199,6 +201,7 @@
 				A13C0DE00000000000000013 /* ArtemisMacSession.swift */,
 				A13C0DE00000000000000014 /* ArtemisFlutterHost.swift */,
 				A13C0DE00000000000000016 /* ArtemisLegacyMedia.swift */,
+				A13C0DE00000000000000018 /* GaplessBgm.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
 				33CC11242044D66E0003C045 /* Resources */,
@@ -503,6 +506,7 @@
 				A13C0DE00000000000000011 /* ArtemisMacSession.swift in Sources */,
 				A13C0DE00000000000000012 /* ArtemisFlutterHost.swift in Sources */,
 				A13C0DE00000000000000015 /* ArtemisLegacyMedia.swift in Sources */,
+				A13C0DE00000000000000017 /* GaplessBgm.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
 			);

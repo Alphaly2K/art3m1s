@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart' as audio;
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../../services/logger.dart';
@@ -832,6 +832,7 @@ class _AudioHandle {
     required this.id,
     required this.player,
     required this.loopPlayer,
+    this.nativeLoop,
     required this.channel,
     required this.loop,
     required this.loopFile,
@@ -843,7 +844,19 @@ class _AudioHandle {
   });
 
   final String? id;
-  final audio.AudioPlayer player;
+  static const _bgmChannel = MethodChannel('art3m1s/gapless_bgm');
+
+  final audio.AudioPlayer? player;
+  final int? nativeLoop;
+
+  Future<void> _native(String method, [double? value]) => _bgmChannel
+      .invokeMethod<void>(method, {'id': nativeLoop, 'value': ?value});
+
+  Future<void> _resumePrimary() =>
+      nativeLoop != null ? _native('play') : player!.resume();
+
+  Future<void> _pausePrimary() =>
+      nativeLoop != null ? _native('pause') : player!.pause();
   final audio.AudioPlayer? loopPlayer;
   final String channel;
   final bool loop;
@@ -886,6 +899,34 @@ class _AudioHandle {
     bool suspendWithSession = false,
   }) async {
     assert(file != null || bytes != null);
+    if (loop && loopFile != null && file != null && Platform.isMacOS) {
+      final nativeLoop = await _bgmChannel.invokeMethod<int>('open', {
+        'intro': file.path,
+        'loop': loopFile.path,
+      });
+      if (nativeLoop == null) throw StateError('Missing native BGM handle');
+      final handle = _AudioHandle(
+        id: id,
+        player: null,
+        loopPlayer: null,
+        nativeLoop: nativeLoop,
+        channel: channel,
+        loop: true,
+        loopFile: loopFile,
+        gain: gain,
+        pan: pan,
+        onCompleted: onCompleted,
+        onFailed: onFailed,
+        suspendWithSession: suspendWithSession,
+      );
+      try {
+        await handle.setPan(pan);
+        return handle;
+      } catch (_) {
+        await handle.dispose();
+        rethrow;
+      }
+    }
     final player = audio.AudioPlayer();
     final loopPlayer = loopFile == null ? null : audio.AudioPlayer();
     final handle = _AudioHandle(
@@ -995,13 +1036,13 @@ class _AudioHandle {
       _resumePrimaryAfterSuspend = true;
       return;
     }
-    await player.resume();
+    await _resumePrimary();
   });
 
   Future<void> pause() async {
     _primaryRequested = false;
     _resumePrimaryAfterSuspend = false;
-    if (!_disposed) await player.pause();
+    if (!_disposed) await _pausePrimary();
   }
 
   Future<void> setHostSuspended(bool suspended) async {
@@ -1050,16 +1091,16 @@ class _AudioHandle {
     if (suspended) {
       final nextPlayer = loopPlayer;
       // A native player can emit onComplete and then loop on its own.
-      final pausePrimary = suspendWithSession
+      final pausePrimary = suspendWithSession || nativeLoop != null
           ? _primaryRequested
-          : player.state == audio.PlayerState.playing;
+          : player?.state == audio.PlayerState.playing;
       final pauseLoop = suspendWithSession
           ? _loopRequested
           : nextPlayer?.state == audio.PlayerState.playing;
       _resumePrimaryAfterSuspend |= pausePrimary;
       _resumeLoopAfterSuspend |= pauseLoop;
       await Future.wait([
-        if (pausePrimary) player.pause(),
+        if (pausePrimary) _pausePrimary(),
         if (pauseLoop && nextPlayer != null) nextPlayer.pause(),
       ]);
       return;
@@ -1069,7 +1110,7 @@ class _AudioHandle {
     _resumePrimaryAfterSuspend = false;
     _resumeLoopAfterSuspend = false;
     await Future.wait([
-      if (resumePrimary && !_completed) player.resume(),
+      if (resumePrimary && !_completed) _resumePrimary(),
       if (resumeLoop && !_completed && loopPlayer != null) loopPlayer!.resume(),
     ]);
   }
@@ -1088,15 +1129,18 @@ class _AudioHandle {
     if (_disposed) return;
     final volume = (_effectiveVolume * _volumeScale).clamp(0.0, 1.0);
     await Future.wait([
-      player.setVolume(volume),
+      if (nativeLoop != null) _native('volume', volume),
+      if (player != null) player!.setVolume(volume),
       if (loopPlayer != null) loopPlayer!.setVolume(volume),
     ]);
   }
 
   Future<void> setPan(double value) async {
+    if (_disposed) return;
     pan = value.clamp(-1, 1);
     await Future.wait([
-      player.setBalance(pan),
+      if (nativeLoop != null) _native('pan', pan),
+      if (player != null) player!.setBalance(pan),
       if (loopPlayer != null) loopPlayer!.setBalance(pan),
     ]);
   }
@@ -1149,7 +1193,8 @@ class _AudioHandle {
     _loopSubscription = null;
     await _playbackChange;
     await Future.wait([
-      player.dispose(),
+      if (nativeLoop != null) _native('dispose'),
+      if (player != null) player!.dispose(),
       if (loopPlayer != null) loopPlayer!.dispose(),
     ]);
   }
