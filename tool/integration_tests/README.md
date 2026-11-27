@@ -7,6 +7,8 @@
 - macOS 引擎验证：准备与项目 ABI 一致的 native runtime，并设置 `ART3M1S_SIGLUS_TEST_GAME` 或 `ART3M1S_ARTEMIS_TEST_GAME`（对应游戏目录），运行 `flutter test tool/integration_tests/engine_native_test.dart`。
 - KRKR/Siglus ABI：构建同时启用两种引擎的 core，设置 `ART3M1S_CORE_LIBRARY` 为其动态库路径，运行 `flutter test tool/integration_tests/engine_abi_test.dart`。该检查只验证真实库的契约加载与非法句柄处理，不需要游戏或音频设备。
 
+- Sena 鼠标输入使用合成脚本验证。将 `ART3M1S_CORE_LIBRARY` 指向启用了 `sena-engine` 的动态库，再运行 `flutter test tool/integration_tests/sena_input_test.dart`。
+
 SwiftUI 目录服务的合成输入验证可在安装 Xcode 命令行工具的 macOS 上运行 `bash tool/native_host_tests/run.sh`，无需游戏、core library 或模拟器。它覆盖导入冲突、重复扫描保留配置、旧数据恢复、路径边界和翻译关闭行为；归档读取使用拒绝加载的测试替身。
 
 ## RFVP 播放器版本

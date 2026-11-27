@@ -90,4 +90,4 @@
 
 ## Sena / Softpal 接入
 
-Flutter 从游戏目录识别 Sena。Host 管理大小写不敏感的资源查找和独立存档目录，向 Core 发送输入并呈现 RGBA8。使用包含 `sena-engine` 的 Core，或用 Flutter 构建脚本的 `--sena` 选项编译。macOS 已使用合成项目验证导入、启动、像素读取、暂停恢复和关闭。原生 SwiftUI iOS 播放器尚未接入 Sena。
+Flutter 从游戏目录识别 Sena。`system.ini` 与 PAC 同时出现时识别为 Sena，目录有 PFS 时优先选 Artemis。没有外露 `system.ini` 的 Sena 目录仍可通过启动脚本识别。Host 管理资源查找、存档、鼠标输入和呈现。使用包含 `sena-engine` 的 Core，或用 Flutter 构建脚本的 `--sena` 选项编译。macOS 已验证游戏帧经 Metal 绘制到共享纹理，以及暂停、释放和恢复呈现。原生 SwiftUI iOS 播放器尚未接入 Sena。

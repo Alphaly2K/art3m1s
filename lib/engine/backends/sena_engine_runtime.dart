@@ -1,15 +1,18 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/services.dart' show MethodCall;
 
 import '../../models/game_engine.dart';
 import '../../models/input_gate.dart';
 import '../../services/logger.dart';
 import '../engine_runtime.dart';
 import '../native_library.dart';
+import '../shared_texture_session.dart';
 
 typedef _Stat =
     Int32 Function(
@@ -63,6 +66,11 @@ final class _Api extends Struct {
   external Pointer<NativeFunction<Int32 Function(Uint64, Uint32)>> deviceAudio;
   external Pointer<NativeFunction<Int32 Function(Uint64, Pointer<Uint8>, Size)>>
   rgba2x;
+  external Pointer<
+    NativeFunction<Int32 Function(Uint64, Int32, Pointer<Void>, Uint32, Uint32)>
+  >
+  setSurface;
+  external Pointer<NativeFunction<Int32 Function(Uint64)>> present;
 }
 
 class SenaEngineRuntime extends UnsupportedEngineRuntime {
@@ -70,6 +78,12 @@ class SenaEngineRuntime extends UnsupportedEngineRuntime {
 
   Pointer<_Api> _api = nullptr;
   int _session = 0;
+  int _textureEpoch = 0;
+  int? _textureId;
+  int? _textureKind;
+  int _textureWidth = 0;
+  int _textureHeight = 0;
+
   String? _project;
   String? _saves;
   int _width = 1280;
@@ -108,6 +122,10 @@ class SenaEngineRuntime extends UnsupportedEngineRuntime {
         ? EngineSessionState.active
         : EngineSessionState.suspended;
     if (_session != 0) _audio(_state == EngineSessionState.active ? 3 : 2);
+    if (_state != EngineSessionState.active) {
+      _textureEpoch++;
+      await SharedTextureSessionCoordinator.release(this);
+    }
     return _state;
   }
 
@@ -121,7 +139,7 @@ class SenaEngineRuntime extends UnsupportedEngineRuntime {
           )();
       if (api != nullptr &&
           api.ref.version == 1 &&
-          api.ref.size >= sizeOf<_Api>() - sizeOf<IntPtr>()) {
+          api.ref.size >= sizeOf<_Api>() - 3 * sizeOf<IntPtr>()) {
         _api = api;
       }
     } catch (error) {
@@ -345,7 +363,7 @@ class SenaEngineRuntime extends UnsupportedEngineRuntime {
           preferDenseText &&
           _width <= 2048 &&
           _height <= 2048 &&
-          _api.ref.size >= sizeOf<_Api>() &&
+          _api.ref.size >= sizeOf<_Api>() - 2 * sizeOf<IntPtr>() &&
           _api.ref.rgba2x != nullptr;
       frameDensity = useDense ? 2 : 1;
       final size = _width * _height * 4 * frameDensity * frameDensity;
@@ -358,6 +376,143 @@ class SenaEngineRuntime extends UnsupportedEngineRuntime {
       );
       return status == 0 ? Uint8List.fromList(buffer.asTypedList(size)) : null;
     });
+  }
+
+  @override
+  bool get hasActiveSharedTexture => _textureKind != null;
+  @override
+  int? get sharedTextureId => _textureId;
+  @override
+  int get sharedTextureWidth => _textureWidth;
+  @override
+  int get sharedTextureHeight => _textureHeight;
+
+  bool get _canPresent =>
+      _session != 0 &&
+      _api.ref.size >= sizeOf<_Api>() &&
+      _api.ref.setSurface != nullptr &&
+      _api.ref.present != nullptr;
+
+  @override
+  Future<int?> enableSharedTexture({
+    int? outputWidth,
+    int? outputHeight,
+  }) async {
+    if (!_canPresent || _state != EngineSessionState.active) return null;
+    final width = outputWidth ?? _width;
+    final height = outputHeight ?? _height;
+    if (hasActiveSharedTexture &&
+        width == _textureWidth &&
+        height == _textureHeight) {
+      return _textureId;
+    }
+    final epoch = _textureEpoch;
+    try {
+      final id = await SharedTextureSessionCoordinator.runWithOwnership<int?>(
+        this,
+        _releaseTexture,
+        () async {
+          if (_textureEpoch != epoch) return null;
+          _detachTexture();
+          SharedTextureHost.setMethodCallHandler(_handleTextureCall);
+          final descriptor = await SharedTextureHost.create(width, height);
+          if (_textureEpoch != epoch || descriptor == null) return null;
+          _textureWidth = width;
+          _textureHeight = height;
+          return _attachTexture(descriptor) ? _textureId : null;
+        },
+      );
+      if (id != null) return id;
+    } catch (error) {
+      Log.warn('[Sena] 共享纹理不可用: $error');
+    }
+    await SharedTextureSessionCoordinator.release(this);
+    return null;
+  }
+
+  bool _attachTexture(Map<dynamic, dynamic> descriptor) {
+    final id = (descriptor['textureId'] as num?)?.toInt();
+    if (!_canPresent || id == null || _state != EngineSessionState.active) {
+      return false;
+    }
+    final setSurface = _api.ref.setSurface
+        .asFunction<int Function(int, int, Pointer<Void>, int, int)>();
+    for (final (kind, handle) in [
+      (descriptor['kind'] as num?, descriptor['handle'] as num?),
+      (
+        descriptor['fallbackKind'] as num?,
+        descriptor['fallbackHandle'] as num?,
+      ),
+    ]) {
+      if (kind == null || handle == null || handle == 0) continue;
+      if (setSurface(
+            _session,
+            kind.toInt(),
+            Pointer<Void>.fromAddress(handle.toInt()),
+            _textureWidth,
+            _textureHeight,
+          ) ==
+          0) {
+        _textureId = id;
+        _textureKind = kind.toInt();
+        return true;
+      }
+    }
+    _logError();
+    return false;
+  }
+
+  Future<void> _handleTextureCall(MethodCall call) async {
+    if (call.method == 'surfaceCleanup') {
+      _detachTexture();
+    } else if (call.method == 'surfaceAvailable' && call.arguments is Map) {
+      _attachTexture(call.arguments as Map);
+    }
+  }
+
+  void _detachTexture() {
+    if (_textureKind != null && _canPresent) {
+      _api.ref.setSurface
+          .asFunction<int Function(int, int, Pointer<Void>, int, int)>()(
+        _session,
+        0,
+        nullptr,
+        0,
+        0,
+      );
+    }
+    _textureId = null;
+    _textureKind = null;
+  }
+
+  Future<void> _releaseTexture() async {
+    _detachTexture();
+    SharedTextureHost.setMethodCallHandler(null);
+    try {
+      await SharedTextureHost.release();
+    } catch (error) {
+      Log.warn('[Sena] 释放共享纹理失败: $error');
+    }
+  }
+
+  @override
+  int advanceAndPresent(int deltaMs) {
+    if (!hasActiveSharedTexture || !_advance(deltaMs)) return 0;
+    final result = _api.ref.present.asFunction<int Function(int)>()(_session);
+    if (result != 0) {
+      _logError();
+      _detachTexture();
+      unawaited(SharedTextureSessionCoordinator.release(this));
+      return -1;
+    }
+    if (_textureKind == 2 || _textureKind == 3) {
+      unawaited(
+        SharedTextureHost.frameAvailable().catchError((Object error) {
+          Log.warn('[Sena] 帧通知失败: $error');
+        }),
+      );
+    }
+    return 1;
   }
 
   @override
@@ -386,8 +541,8 @@ class SenaEngineRuntime extends UnsupportedEngineRuntime {
 
   @override
   void feedClick() {
-    feedMouseButton(0, true);
-    feedMouseButton(0, false);
+    feedMouseButton(1, true);
+    feedMouseButton(1, false);
   }
 
   @override
@@ -395,13 +550,14 @@ class SenaEngineRuntime extends UnsupportedEngineRuntime {
     if (!_gate.mouseButtons ||
         _session == 0 ||
         _state != EngineSessionState.active ||
-        button < 0 ||
-        button > 2) {
+        button < 1 ||
+        button > 3) {
       return;
     }
-    final changed = pressed ? _buttons.add(button) : _buttons.remove(button);
-    if (changed && (button != 0 || _touchId == null)) {
-      _input(pressed ? 1 : 2, code: button);
+    final code = button - 1;
+    final changed = pressed ? _buttons.add(code) : _buttons.remove(code);
+    if (changed && (code != 0 || _touchId == null)) {
+      _input(pressed ? 1 : 2, code: code);
     }
   }
 
@@ -488,6 +644,9 @@ class SenaEngineRuntime extends UnsupportedEngineRuntime {
 
   @override
   void shutdown() {
+    _textureEpoch++;
+    _detachTexture();
+    unawaited(SharedTextureSessionCoordinator.release(this));
     _releaseInputs();
     if (_session != 0) {
       _api.ref.close.asFunction<int Function(int)>()(_session);

@@ -571,6 +571,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             (renderBackend != 0 ||
                 _useAnime4k ||
                 widget.engine == GameEngineKind.siglus ||
+                widget.engine == GameEngineKind.sena ||
                 widget.engine == GameEngineKind.katze))) {
       _sharedTextureRequested = true;
       if (widget.sessionState.isRunning) await _syncSharedTextureExtent();
