@@ -497,6 +497,9 @@ class CoreKrkrApiV1 {
     required int height,
     int backend = 0,
     bool cpuFrames = false,
+    CoreKrkrHostV2? host,
+    KrkrProjectSource? source,
+    String archiveKey = '',
   }) {
     final nativeGameRoot = gameRoot.toNativeUtf8();
     final nativeSaveRoot = saveRoot?.toNativeUtf8();
@@ -510,13 +513,22 @@ class CoreKrkrApiV1 {
         ..height = height
         ..audioSampleRate = 48000
         ..audioChannels = 2;
-      final status =
-          _pointer.ref.runtimeCreate.asFunction<_RuntimeCreateDart>()(
-            nativeGameRoot.cast<Char>(),
-            nativeSaveRoot?.cast<Char>() ?? nullptr.cast<Char>(),
-            config,
-            output,
-          );
+      final status = host != null && source != null
+          ? using(
+              (arena) => host._openProject(
+                source._host,
+                archiveKey.toNativeUtf8(allocator: arena).cast<Char>(),
+                nativeSaveRoot?.cast<Char>() ?? nullptr,
+                config,
+                output,
+              ),
+            )
+          : _pointer.ref.runtimeCreate.asFunction<_RuntimeCreateDart>()(
+              nativeGameRoot.cast<Char>(),
+              nativeSaveRoot?.cast<Char>() ?? nullptr,
+              config,
+              output,
+            );
       _lastStatus = status;
       return status == art3m1sKrkrStatusOk ? output.value : 0;
     } finally {
@@ -748,6 +760,53 @@ class CoreKrkrControlV1 {
       _table.ref.volume.asFunction<_MasterVolumeDart>()(runtime, volume);
 }
 
+final class _KrkrProjectHost extends Struct {
+  @Uint32()
+  external int structSize;
+  @Uint32()
+  external int abiVersion;
+  external Pointer<Utf8> userData;
+  external Pointer<Void> querySize;
+  external Pointer<Void> readRange;
+  external Pointer<Void> listFiles;
+}
+
+final class KrkrProjectSource {
+  KrkrProjectSource(String root, List<int> callbacks) : _host = calloc() {
+    _host.ref
+      ..structSize = sizeOf<_KrkrProjectHost>()
+      ..abiVersion = 1
+      ..userData = root.toNativeUtf8(allocator: calloc)
+      ..querySize = Pointer.fromAddress(callbacks[0])
+      ..readRange = Pointer.fromAddress(callbacks[1])
+      ..listFiles = Pointer.fromAddress(callbacks[2]);
+  }
+
+  final Pointer<_KrkrProjectHost> _host;
+
+  void dispose() {
+    calloc.free(_host.ref.userData);
+    calloc.free(_host);
+  }
+}
+
+typedef _OpenProjectNative =
+    Int32 Function(
+      Pointer<_KrkrProjectHost>,
+      Pointer<Char>,
+      Pointer<Char>,
+      Pointer<_KrkrRuntimeConfigV1>,
+      Pointer<Uint64>,
+    );
+typedef _OpenProjectDart =
+    int Function(
+      Pointer<_KrkrProjectHost>,
+      Pointer<Char>,
+      Pointer<Char>,
+      Pointer<_KrkrRuntimeConfigV1>,
+      Pointer<Uint64>,
+    );
+
 final class _KrkrHostApiV2 extends Struct {
   @Uint32()
   external int structSize;
@@ -758,7 +817,7 @@ final class _KrkrHostApiV2 extends Struct {
   external Pointer<_Art3m1sKrkrApiV1> runtime;
   external Pointer<_KrkrDiagnosticsApiV1> diagnostics;
   external Pointer<_KrkrControlApiV1> controls;
-  external Pointer<Void> openProject;
+  external Pointer<NativeFunction<_OpenProjectNative>> openProject;
 }
 
 final class _KrkrHostConfigV2 extends Struct {
@@ -775,12 +834,14 @@ final class CoreKrkrHostV2 {
     this.diagnostics,
     this.controls,
     this.supportsCpuFrames,
+    this._openProject,
   );
 
   final CoreKrkrApiV1 runtime;
   final CoreKrkrDiagnosticsV1 diagnostics;
   final CoreKrkrControlV1 controls;
   final bool supportsCpuFrames;
+  final _OpenProjectDart _openProject;
 
   static CoreKrkrHostV2? tryLoad(DynamicLibrary library) {
     const symbol = 'art3m1s_krkr_get_host_api_v2';
@@ -814,6 +875,7 @@ final class CoreKrkrHostV2 {
         diagnostics,
         controls,
         (flags & _krkrConfigCpuFrames) != 0,
+        table.openProject.asFunction<_OpenProjectDart>(),
       );
     } finally {
       calloc.free(size);

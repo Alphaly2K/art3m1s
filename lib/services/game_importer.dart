@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../engine/backends/siglus/core_siglus_api.dart';
+import '../engine/native_library.dart';
 import '../models/game_engine.dart';
 import 'logger.dart';
 
@@ -215,14 +217,14 @@ class GameImporter {
       var hasHcb = false;
       var hasDataXp3 = false;
       var hasStartupTjs = false;
-      var hasScenePck = false;
-      var hasGameexe = false;
       var rootXp3Count = 0;
       final subdirs = <Directory>[];
       var hasSena = false;
+      var hasSiglus = false;
       try {
         final entries = dir.listSync(followLinks: false);
         hasSena = _hasSenaStartup(entries);
+        hasSiglus = _hasSiglusProject(dir, entries);
         for (final entity in entries) {
           if (entity is File && _isSystemIniName(_basename(entity.path))) {
             hasSystemIni = true;
@@ -235,11 +237,6 @@ class GameImporter {
             hasStartupTjs = true;
           } else if (entity is File && _isXp3Name(_basename(entity.path))) {
             rootXp3Count += 1;
-          } else if (entity is File &&
-              _isScenePckName(_basename(entity.path))) {
-            hasScenePck = true;
-          } else if (entity is File && _isGameexeName(_basename(entity.path))) {
-            hasGameexe = true;
           } else if (entity is Directory) {
             subdirs.add(entity);
           }
@@ -252,7 +249,7 @@ class GameImporter {
           hasHcb ||
           hasDataXp3 ||
           hasStartupTjs ||
-          (hasScenePck && hasGameexe) ||
+          hasSiglus ||
           rootXp3Count > 0 ||
           _hasKatzeStartup(dir)) {
         found.add(dir.path);
@@ -301,12 +298,12 @@ class GameImporter {
     var hasHcb = false;
     var hasDataXp3 = false;
     var hasStartupTjs = false;
-    var hasScenePck = false;
-    var hasGameexe = false;
     var rootXp3Count = 0;
+    var hasSiglus = false;
     try {
       final entries = directory.listSync(followLinks: false);
       if (_hasSenaStartup(entries)) return GameEngineKind.sena;
+      hasSiglus = _hasSiglusProject(directory, entries);
       for (final entity in entries) {
         if (entity is! File) continue;
         final name = _basename(entity.path);
@@ -320,10 +317,6 @@ class GameImporter {
           hasStartupTjs = true;
         } else if (_isXp3Name(name)) {
           rootXp3Count += 1;
-        } else if (_isScenePckName(name)) {
-          hasScenePck = true;
-        } else if (_isGameexeName(name)) {
-          hasGameexe = true;
         }
       }
     } on FileSystemException {
@@ -331,7 +324,7 @@ class GameImporter {
     }
     if (hasSystemIni) return GameEngineKind.art3m1s;
     if (hasHcb) return GameEngineKind.rfvp;
-    if (hasScenePck && hasGameexe) return GameEngineKind.siglus;
+    if (hasSiglus) return GameEngineKind.siglus;
     if (_hasKatzeStartup(directory)) return GameEngineKind.katze;
     if (hasDataXp3 || hasStartupTjs || rootXp3Count > 0) {
       return GameEngineKind.krkr;
@@ -546,9 +539,50 @@ class GameImporter {
 
   static bool _isXp3Name(String name) => name.toLowerCase().endsWith('.xp3');
 
-  static bool _isScenePckName(String name) => name.toLowerCase() == 'scene.pck';
+  static final CoreSiglusApiV1? _siglusProbe = _loadSiglusProbe();
 
-  static bool _isGameexeName(String name) =>
-      name.toLowerCase() == 'gameexe.dat' ||
-      name.toLowerCase() == 'gameexe.ini';
+  static CoreSiglusApiV1? _loadSiglusProbe() {
+    try {
+      final library = openEngineCoreLibrary();
+      return CoreSiglusHostV1.tryLoad(library)?.runtime ??
+          CoreSiglusApiV1.tryLoad(library);
+    } catch (error) {
+      Log.warn('[GameImporter] Siglus 探测接口不可用: $error');
+      return null;
+    }
+  }
+
+  static bool _hasSiglusProject(
+    Directory root,
+    List<FileSystemEntity> entries,
+  ) {
+    final names = entries
+        .whereType<File>()
+        .map((entry) => _basename(entry.path).toLowerCase())
+        .toSet();
+    final hasGameexe = names.any((name) => _gameexeNames.contains(name));
+    final rootPair = names.contains('scene.pck') && hasGameexe;
+    final data = entries
+        .whereType<Directory>()
+        .where((entry) => _basename(entry.path).toLowerCase() == 'data')
+        .firstOrNull;
+    if (!rootPair &&
+        !names.contains('select.ini') &&
+        !(hasGameexe && data != null)) {
+      return false;
+    }
+    final probe = _siglusProbe;
+    if (probe != null) return probe.probeProject(root.path);
+    return rootPair ||
+        (hasGameexe &&
+            data != null &&
+            data.listSync().whereType<File>().any(
+              (entry) => _basename(entry.path).toLowerCase() == 'scene.pck',
+            ));
+  }
+
+  static final _gameexeNames = {
+    for (final suffix in ['', 'en', 'zh', 'zhtw', 'de', 'es', 'fr', 'id'])
+      for (final extension in ['dat', 'ini']) 'gameexe$suffix.$extension',
+  };
 }

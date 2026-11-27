@@ -6,6 +6,7 @@ import 'package:art3m1s/engine/engine_runtime.dart';
 import 'package:art3m1s/engine/engine_runtime_factory.dart';
 import 'package:art3m1s/models/game_engine.dart';
 import 'package:art3m1s/services/game_importer.dart';
+import 'package:art3m1s/services/logger.dart';
 import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -39,7 +40,11 @@ void main() {
     expect(project, isNotNull);
     runtime.setSaveDir(storage.path);
     runtime.createRuntime(0, 0);
-    expect(await runtime.loadProjectBytes(project!), isTrue);
+    expect(
+      await runtime.loadProjectBytes(project!),
+      isTrue,
+      reason: Log.entries.map((entry) => entry.message).join('\n'),
+    );
     expect(runtime.stageWidth, greaterThan(0));
     expect(runtime.stageHeight, greaterThan(0));
 

@@ -90,6 +90,7 @@ class MainFlutterWindow: NSWindow {
       forPlugin: "Art3m1sSharedTexture"
     )
     registerDesktopWindow(messenger: textureRegistrar.messenger)
+    KrkrProjectFiles.register(messenger: textureRegistrar.messenger)
     sharedTextureHost = Art3m1sSharedTextureHost(registrar: textureRegistrar)
     if let directory = Bundle.main.executableURL?.deletingLastPathComponent() {
       let core = directory.appendingPathComponent("libart3m1s_artemis_core.dylib").path

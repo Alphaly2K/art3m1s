@@ -121,7 +121,7 @@ const int art3m1sRfvpStatusEngine = -3;
 const int art3m1sRfvpStatusUnsupported = -4;
 const int art3m1sRfvpStatusOutOfMemory = -5;
 
-const int art3m1sRfvpCapabilitySpatialUpscaling = 1 << 11;
+const int art3m1sRfvpCapabilitySpatialUpscaling = 1 << 32;
 
 const int art3m1sRfvpNlsShiftJis = 1;
 const int art3m1sRfvpNlsGbk = 2;

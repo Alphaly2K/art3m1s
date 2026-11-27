@@ -17,6 +17,34 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('remove confirmation uses Material text styles', (tester) async {
+    const message = '确定从库中移除该游戏吗？';
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => showPs5Confirm(
+                context,
+                title: '移除项目',
+                message: message,
+                destructive: true,
+              ),
+              child: const Text('打开确认框'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开确认框'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 180));
+    final text = tester.widget<RichText>(
+      find.descendant(of: find.text(message), matching: find.byType(RichText)),
+    );
+    expect(text.text.style?.decoration, isNot(TextDecoration.underline));
+  });
+
   test('gamepad keys map to PS5 semantic actions', () {
     expect(
       ps5InputAction(LogicalKeyboardKey.gameButtonA),
@@ -436,13 +464,15 @@ void main() {
     await tester.pump();
 
     Finder tab(String id) => find.byKey(ValueKey('ps5-library-tab-$id'));
-    Color underline(String id) {
+    BoxDecoration tabDecoration(String id) {
       final indicator = tester.widget<AnimatedContainer>(
         find.descendant(of: tab(id), matching: find.byType(AnimatedContainer)),
       );
-      final decoration = indicator.decoration! as BoxDecoration;
-      return (decoration.border! as Border).bottom.color;
+      return indicator.decoration! as BoxDecoration;
     }
+
+    Color underline(String id) =>
+        (tabDecoration(id).border! as Border).bottom.color;
 
     for (final engine in GameEngineKind.values) {
       expect(tab(engine.id), findsOneWidget);
@@ -482,6 +512,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 470));
     expect(underline('katze'), Ps5Colors.text);
+    expect(
+      tabDecoration('katze').color ?? Colors.transparent,
+      Colors.transparent,
+    );
     expect(
       find.byKey(const ValueKey('ps5-game-library-tile-/fixture/katze')),
       findsOneWidget,

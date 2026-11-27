@@ -523,7 +523,6 @@ class _LibraryTabState extends State<_LibraryTab> {
             curve: Curves.easeOutCubic,
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
             decoration: BoxDecoration(
-              color: _showFocus ? Ps5Colors.menuHighlight : Colors.transparent,
               border: Border(
                 bottom: BorderSide(
                   color: widget.selected ? Ps5Colors.text : Colors.transparent,
@@ -538,7 +537,7 @@ class _LibraryTabState extends State<_LibraryTab> {
                     ? Ps5Colors.text
                     : const Color(0x66FFFFFF),
                 fontSize: 18,
-                fontWeight: FontWeight.w400,
+                fontWeight: _showFocus ? FontWeight.w600 : FontWeight.w400,
               ),
             ),
           ),

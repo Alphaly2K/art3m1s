@@ -41,6 +41,7 @@ final class KatzeEngineRuntime extends UnsupportedEngineRuntime
   EngineSessionState _state = EngineSessionState.active;
   bool _foreground = true;
   bool _minimized = false;
+  bool _audioUnavailable = false;
   bool _focused = true;
   int _focusRevision = 0;
   bool _exit = false;
@@ -362,6 +363,7 @@ final class KatzeEngineRuntime extends UnsupportedEngineRuntime
     _dialogRequest = null;
     final game = _game;
     _game = null;
+    _audioUnavailable = false;
     _translationOnline = false;
     try {
       game?.close();
@@ -509,8 +511,12 @@ final class KatzeEngineRuntime extends UnsupportedEngineRuntime
     if (game == null) return;
     game.focus(focused);
     if (focused && Platform.environment['KATZE_OFFSCREEN_AUDIO'] != '1') {
-      game.startDeviceAudio();
+      if (!_audioUnavailable && !game.startDeviceAudio()) {
+        _audioUnavailable = true;
+        Log.warn('[Katze] 无法启动宿主音频设备');
+      }
     } else {
+      _audioUnavailable = false;
       game.stopDeviceAudio();
     }
   }

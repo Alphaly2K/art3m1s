@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:ffi';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/animation.dart';
@@ -46,6 +47,11 @@ class KrkrEngineRuntime implements EngineRuntime {
   bool _debugEnabled = false;
   InputGatePolicy _inputGate = InputGatePolicy.full;
   String? _projectPath;
+  CoreKrkrHostV2? _projectHost;
+  KrkrProjectSource? _projectSource;
+  String? _mountedDirectory;
+  String _archiveKey = '';
+  List<int>? _fileCallbacks;
   String? _saveDirectory;
   int _runtime = 0;
   int _stageWidth = 0;
@@ -122,6 +128,19 @@ class KrkrEngineRuntime implements EngineRuntime {
       }
       _library = _openCoreLibrary();
       final host = CoreKrkrHostV2.tryLoad(_library!);
+      if (host != null && Platform.isMacOS) {
+        final callbacks = await const MethodChannel(
+          'art3m1s/krkr_project',
+        ).invokeListMethod<int>('fileCallbacks');
+        if (_epoch != epoch) return;
+        if (callbacks == null ||
+            callbacks.length != 3 ||
+            callbacks.any((address) => address == 0)) {
+          throw StateError('KRKR Host 文件接口不可用');
+        }
+        _fileCallbacks = callbacks;
+        _projectHost = host;
+      }
       _supportsCpuFrames = host?.supportsCpuFrames ?? false;
       _api = host?.runtime ?? CoreKrkrApiV1.tryLoad(_library!);
       if (_api == null) {
@@ -135,7 +154,9 @@ class KrkrEngineRuntime implements EngineRuntime {
         Log.warn('[KrkrEngineRuntime] KRKR 诊断接口不可用');
       }
       _initialized = true;
-      Log.info('[KrkrEngineRuntime] 使用 ${host != null ? 'Host v2' : 'API v1'}');
+      Log.info(
+        '[KrkrEngineRuntime] 使用 ${_projectHost != null ? 'Host v2' : 'API v1'} 项目入口',
+      );
     } catch (error) {
       if (_epoch != epoch) return;
       Log.error('[KrkrEngineRuntime] KRKR 后端加载失败: $error');
@@ -169,6 +190,12 @@ class KrkrEngineRuntime implements EngineRuntime {
       api.destroyRuntime(runtime);
       _drainNativeLogs();
     }
+    _projectSource?.dispose();
+    _projectSource = null;
+    _mountedDirectory = null;
+    _projectHost = null;
+    _fileCallbacks = null;
+    _archiveKey = '';
     _controls = null;
     _initialized = false;
     _exitRequested = false;
@@ -199,6 +226,42 @@ class KrkrEngineRuntime implements EngineRuntime {
       throw StateError('目录中没有可识别的 XP3/TJS Kirikiri 入口');
     }
     Log.info('[KrkrEngineRuntime] 启动入口: $projectPath');
+    final epoch = _epoch;
+    if (_fileCallbacks case final callbacks?) {
+      if (_runtime != 0) throw StateError('KRKR 已经挂载了项目');
+      final String archiveKey;
+      final input = File(projectPath);
+      late final Directory root;
+      if (await input.exists()) {
+        root = input.parent;
+        archiveKey = input.uri.pathSegments.last;
+      } else {
+        root = Directory(projectPath);
+        String? data;
+        final archives = <String>[];
+        var loose = false;
+        await for (final entry in root.list()) {
+          if (entry is! File) continue;
+          final name = entry.uri.pathSegments.last;
+          switch (name.toLowerCase()) {
+            case 'data.xp3':
+              data = name;
+            case 'startup.tjs':
+              loose = true;
+            case final other when other.endsWith('.xp3'):
+              archives.add(name);
+          }
+        }
+        archiveKey =
+            data ?? (!loose && archives.length == 1 ? archives.single : '');
+      }
+      final resolved = await root.resolveSymbolicLinks();
+      if (epoch != _epoch) return null;
+      _archiveKey = archiveKey;
+      _mountedDirectory = resolved;
+      _projectSource?.dispose();
+      _projectSource = KrkrProjectSource(resolved, callbacks);
+    }
     _projectPath = projectPath;
     return Uint8List(0);
   }
@@ -209,12 +272,28 @@ class KrkrEngineRuntime implements EngineRuntime {
     final projectPath = _projectPath;
     if (api == null || projectPath == null) return;
     if (_runtime > 0) return;
+    final host = _projectHost;
+    final source = _projectSource;
+    if (host != null && (source == null || _saveDirectory == null)) {
+      Log.error('[KrkrEngineRuntime] Host v2 需要项目和存档目录');
+      return;
+    }
+    if (_mountedDirectory case final root?) {
+      try {
+        _importLegacySaves(root, _saveDirectory!);
+      } on IOException catch (error) {
+        Log.warn('[KrkrEngineRuntime] 无法导入项目旧存档: $error');
+      }
+    }
     _runtime = api.createRuntime(
       gameRoot: projectPath,
       saveRoot: _saveDirectory,
       width: stageWidth,
       height: stageHeight,
       backend: backend,
+      host: host,
+      source: source,
+      archiveKey: _archiveKey,
     );
     if (_runtime == 0 &&
         _supportsCpuFrames &&
@@ -225,11 +304,15 @@ class KrkrEngineRuntime implements EngineRuntime {
         width: stageWidth,
         height: stageHeight,
         cpuFrames: true,
+        host: host,
+        source: source,
+        archiveKey: _archiveKey,
       );
       _cpuFrames = _runtime != 0;
       if (_cpuFrames) Log.info('[KrkrEngineRuntime] 使用软件 RGBA 输出');
     }
     if (_runtime == 0 &&
+        host == null &&
         !_supportsCpuFrames &&
         _saveDirectory != null &&
         api.lastStatus == art3m1sKrkrStatusUnsupported) {
@@ -448,6 +531,33 @@ class KrkrEngineRuntime implements EngineRuntime {
         phase: state == 2 ? art3m1sKrkrInputPhaseDown : art3m1sKrkrInputPhaseUp,
       ),
     ]);
+  }
+
+  static void _importLegacySaves(String root, String saveDir) {
+    final marker = File('$saveDir/.krkr-imported');
+    if (marker.existsSync()) return;
+    final legacy = Directory('$root/savedata');
+    final destination = Directory(saveDir)..createSync(recursive: true);
+    if (FileSystemEntity.typeSync(legacy.path, followLinks: false) ==
+        FileSystemEntityType.directory) {
+      final oldPath = legacy.resolveSymbolicLinksSync();
+      final newPath = destination.resolveSymbolicLinksSync();
+      if (newPath == oldPath || newPath.startsWith('$oldPath/')) return;
+      for (final file
+          in legacy
+              .listSync(recursive: true, followLinks: false)
+              .whereType<File>()) {
+        final target = File(
+          '$newPath/${file.path.substring(legacy.path.length + 1)}',
+        );
+        if (FileSystemEntity.typeSync(target.path, followLinks: false) !=
+            FileSystemEntityType.notFound)
+          continue;
+        target.parent.createSync(recursive: true);
+        file.copySync(target.path);
+      }
+    }
+    marker.writeAsStringSync('1');
   }
 
   @override

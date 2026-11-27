@@ -1114,53 +1114,56 @@ Future<bool> showPs5Confirm(
     barrierColor: const Color(0xAA000000),
     transitionDuration: const Duration(milliseconds: 170),
     pageBuilder: (ctx, animation, secondaryAnimation) {
-      return Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 480),
-          child: Ps5Panel(
-            opaque: true,
-            padding: const EdgeInsets.fromLTRB(26, 24, 26, 22),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    color: Ps5Colors.text,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  message,
-                  style: const TextStyle(
-                    color: Ps5Colors.textMuted,
-                    fontSize: 14,
-                    height: 1.5,
-                  ),
-                ),
-                const SizedBox(height: 24),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    Ps5Button(
-                      sound: Ps5UiSound.back,
-                      onPressed: () => Navigator.of(ctx).pop(false),
-                      child: const Text('取消'),
+      return Material(
+        type: MaterialType.transparency,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: Ps5Panel(
+              opaque: true,
+              padding: const EdgeInsets.fromLTRB(26, 24, 26, 22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      color: Ps5Colors.text,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
                     ),
-                    const SizedBox(width: 10),
-                    Ps5Button(
-                      autofocus: true,
-                      primary: !destructive,
-                      destructive: destructive,
-                      onPressed: () => Navigator.of(ctx).pop(true),
-                      child: Text(confirmLabel),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    message,
+                    style: const TextStyle(
+                      color: Ps5Colors.textMuted,
+                      fontSize: 14,
+                      height: 1.5,
                     ),
-                  ],
-                ),
-              ],
+                  ),
+                  const SizedBox(height: 24),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      Ps5Button(
+                        sound: Ps5UiSound.back,
+                        onPressed: () => Navigator.of(ctx).pop(false),
+                        child: const Text('取消'),
+                      ),
+                      const SizedBox(width: 10),
+                      Ps5Button(
+                        autofocus: true,
+                        primary: !destructive,
+                        destructive: destructive,
+                        onPressed: () => Navigator.of(ctx).pop(true),
+                        child: Text(confirmLabel),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),

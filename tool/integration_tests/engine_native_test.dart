@@ -10,6 +10,8 @@ void main() {
   test('optional Siglus native host bridge renders a real game', () async {
     final game = Platform.environment['ART3M1S_SIGLUS_TEST_GAME'];
     if (!Platform.isMacOS || game == null) return;
+    final saves = await Directory.systemTemp.createTemp('siglus-native-');
+    addTearDown(() => saves.delete(recursive: true));
     final runtime = EngineRuntimeFactory.create(engine: GameEngineKind.siglus);
     try {
       await runtime.initialize();
@@ -25,11 +27,16 @@ void main() {
         platform: 'WINDOWS',
       );
       expect(prepared, isNotNull);
+      runtime.setSaveDir(saves.path);
       runtime.createRuntime(1280, 720);
-      expect(runtime.loadProjectBytes(prepared!), isTrue);
+      expect(
+        runtime.loadProjectBytes(prepared!),
+        isTrue,
+        reason: Log.entries.map((entry) => entry.message).join('\n'),
+      );
       // A merely non-black frame misses UCI/MARK failures: the lower strip of
       // Rewrite's title background still renders while its portraits vanish.
-      for (var index = 0; index < 850; index++) {
+      for (var index = 0; index < 1400; index++) {
         expect(runtime.advanceWithoutRender(16), isTrue);
         await Future<void>.delayed(const Duration(milliseconds: 16));
       }
