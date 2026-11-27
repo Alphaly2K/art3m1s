@@ -1953,9 +1953,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       if (opensPs5Menu || gamepadMenu) {
         return KeyEventResult.ignored;
       }
-      if (event.logicalKey == LogicalKeyboardKey.escape) {
-        return KeyEventResult.handled;
-      }
     }
     if (widget.ps5BigScreen && _ps5MenuOpen) {
       // 交给 Ps5PlayerRouteGuard 统一处理，避免子节点和路由守卫重复切换。
