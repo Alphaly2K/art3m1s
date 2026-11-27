@@ -329,6 +329,23 @@ void main() {
     expect(find.text('全部游戏'), findsOneWidget);
     expect(find.text('已安装'), findsWidgets);
     expect(find.text('Kirikiri'), findsOneWidget);
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'PS5 library tab collection',
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'PS5 library tab installed',
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonA);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 470));
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'PS5 library tab installed',
+    );
 
     await tester.tapAt(
       tester.getCenter(
@@ -382,7 +399,7 @@ void main() {
     expect(find.text('Flutter App'), findsOneWidget);
   });
 
-  testWidgets('Esc never exits big screen; gamepad B exits only at home', (
+  testWidgets('only the dedicated exit control leaves big screen', (
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({});
@@ -464,10 +481,13 @@ void main() {
     expect(exitCalls, 0);
     expect(find.byKey(const ValueKey('ps5-settings-screen')), findsNothing);
 
-    // 首页按手柄 B：退出大屏。
     await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
+    expect(exitCalls, 0);
+
+    await tester.tap(find.byTooltip('退出大屏模式'));
+    await tester.pump();
     expect(exitCalls, 1);
   });
 }

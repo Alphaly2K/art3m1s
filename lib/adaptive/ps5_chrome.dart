@@ -324,6 +324,7 @@ class Ps5Button extends StatefulWidget {
 }
 
 class _Ps5ButtonState extends State<Ps5Button> {
+  final _focusSound = Ps5FocusSound();
   bool _focused = false;
   bool _hovered = false;
   bool _pressed = false;
@@ -377,7 +378,7 @@ class _Ps5ButtonState extends State<Ps5Button> {
                       },
                 autofocus: widget.autofocus,
                 onFocusChange: (value) {
-                  if (value) Ps5UiSounds.tick();
+                  _focusSound.onChange(value, defaultFocus: widget.autofocus);
                   setState(() => _focused = value);
                 },
                 onHover: (value) => setState(() => _hovered = value),
@@ -455,6 +456,7 @@ class Ps5IconButton extends StatefulWidget {
 }
 
 class _Ps5IconButtonState extends State<Ps5IconButton> {
+  final _focusSound = Ps5FocusSound();
   bool _focused = false;
   bool _hovered = false;
   bool _pressed = false;
@@ -490,7 +492,7 @@ class _Ps5IconButtonState extends State<Ps5IconButton> {
                     },
               autofocus: widget.autofocus,
               onFocusChange: (value) {
-                if (value) Ps5UiSounds.tick();
+                _focusSound.onChange(value, defaultFocus: widget.autofocus);
                 setState(() => _focused = value);
               },
               onHover: (value) => setState(() => _hovered = value),
@@ -1735,6 +1737,7 @@ class Ps5MenuChoiceRow extends StatefulWidget {
 }
 
 class _Ps5MenuChoiceRowState extends State<Ps5MenuChoiceRow> {
+  final _focusSound = Ps5FocusSound();
   bool _focused = false;
 
   @override
@@ -1745,7 +1748,7 @@ class _Ps5MenuChoiceRowState extends State<Ps5MenuChoiceRow> {
       child: FocusableActionDetector(
         autofocus: widget.autofocus,
         onFocusChange: (value) {
-          if (value) Ps5UiSounds.tick();
+          _focusSound.onChange(value, defaultFocus: widget.autofocus);
           setState(() => _focused = value);
         },
         mouseCursor: SystemMouseCursors.click,

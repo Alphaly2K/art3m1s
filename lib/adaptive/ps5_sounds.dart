@@ -49,3 +49,14 @@ abstract final class Ps5UiSounds {
     );
   }
 }
+
+/// A dialog's initial focus is part of opening it; subsequent moves get a cue.
+final class Ps5FocusSound {
+  bool _hasFocused = false;
+
+  void onChange(bool focused, {bool defaultFocus = false}) {
+    if (!focused) return;
+    if (!defaultFocus || _hasFocused) Ps5UiSounds.tick();
+    _hasFocused = true;
+  }
+}

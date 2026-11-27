@@ -1166,7 +1166,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   void _handleEngineWindowAction(EngineWindowAction action) {
     _engineWindowWork = _engineWindowWork.then((_) async {
-      if (!_canHandleEngineWindowAction) return;
+      if (!_canHandleEngineWindowAction ||
+          _desktopShell?.allowsPlayerWindowActions == false) {
+        return;
+      }
       try {
         switch (action) {
           case EngineWindowAction.toggleFullscreen:
@@ -1181,7 +1184,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               }
               await _syncEngineFullscreen();
             }
-            if (!_canHandleEngineWindowAction) return;
+            if (!_canHandleEngineWindowAction ||
+                shell?.allowsPlayerWindowActions == false) {
+              return;
+            }
             await windowManager.minimize();
         }
       } catch (error) {
@@ -1232,10 +1238,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     });
   }
 
-  void _exitBigScreenFromPlayer() {
+  Future<void> _exitBigScreenFromPlayer() async {
     if (_closing) return;
-    _closePlayer();
-    unawaited(_desktopShell?.exitBigScreen());
+    final exited = await _desktopShell?.exitBigScreen();
+    if (exited == true && mounted && !_closing) _closePlayer();
   }
 
   Future<void> _closeArt3m1s() async {

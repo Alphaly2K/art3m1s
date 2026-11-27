@@ -7,6 +7,68 @@ import macos_window_utils
 class MainFlutterWindow: NSWindow {
   private var sharedTextureHost: Art3m1sSharedTextureHost?
   private var artemisV2: ArtemisFlutterHost?
+  private var fullScreenLocked = false
+  private var fullScreenTransition: UUID?
+
+  override func toggleFullScreen(_ sender: Any?) {
+    if !fullScreenLocked { super.toggleFullScreen(sender) }
+  }
+
+  override func zoom(_ sender: Any?) {
+    if !fullScreenLocked { super.zoom(sender) }
+  }
+
+  override func miniaturize(_ sender: Any?) {
+    if !fullScreenLocked { super.miniaturize(sender) }
+  }
+
+  private func registerDesktopWindow(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "art3m1s/desktop_window", binaryMessenger: messenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self, let value = call.arguments as? Bool else {
+        result(FlutterError(code: "invalid_window_request", message: nil, details: nil))
+        return
+      }
+      switch call.method {
+      case "setFullScreenLocked":
+        self.fullScreenLocked = value
+        result(nil)
+      case "setFullScreen":
+        self.setShellFullScreen(value, result: result)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  private func setShellFullScreen(_ value: Bool, result: @escaping FlutterResult) {
+    guard fullScreenTransition == nil else {
+      result(FlutterError(code: "fullscreen_transition_pending", message: nil, details: nil))
+      return
+    }
+    guard styleMask.contains(.fullScreen) != value else {
+      result(nil)
+      return
+    }
+
+    // Wait for AppKit to restore the frame before permitting another transition.
+    let transition = UUID()
+    fullScreenTransition = transition
+    let center = NotificationCenter.default
+    let name = value ? NSWindow.didEnterFullScreenNotification : NSWindow.didExitFullScreenNotification
+    let observer = center.addObserver(forName: name, object: self, queue: .main) { [weak self] _ in
+      guard let self, self.fullScreenTransition == transition else { return }
+      self.fullScreenTransition = nil
+      result(nil)
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+      center.removeObserver(observer)
+      guard let self, self.fullScreenTransition == transition else { return }
+      self.fullScreenTransition = nil
+      result(FlutterError(code: "fullscreen_transition_timeout", message: nil, details: nil))
+    }
+    super.toggleFullScreen(nil)
+  }
 
   override func awakeFromNib() {
     let windowFrame = self.frame
@@ -27,6 +89,7 @@ class MainFlutterWindow: NSWindow {
     let textureRegistrar = macOSWindowUtilsViewController.flutterViewController.registrar(
       forPlugin: "Art3m1sSharedTexture"
     )
+    registerDesktopWindow(messenger: textureRegistrar.messenger)
     sharedTextureHost = Art3m1sSharedTextureHost(registrar: textureRegistrar)
     if let directory = Bundle.main.executableURL?.deletingLastPathComponent() {
       let core = directory.appendingPathComponent("libart3m1s_artemis_core.dylib").path

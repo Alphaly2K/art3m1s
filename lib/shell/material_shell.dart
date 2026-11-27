@@ -170,7 +170,7 @@ class _MaterialLibraryScreen extends ConsumerWidget {
               onPressed: () async {
                 final entered = await onEnterBigScreen!();
                 if (!context.mounted || entered) return;
-                notify(context, '大屏模式需要窗口处于全屏状态');
+                notify(context, '无法切换到全屏，请重试');
               },
             ),
           IconButton(

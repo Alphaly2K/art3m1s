@@ -305,19 +305,7 @@ class _Ps5HomeState extends ConsumerState<_Ps5Home>
       setState(() => _searchOpen = false);
       return KeyEventResult.handled;
     }
-    // Esc 永远不退出大屏：对话框与子页面各自处理返回键；首页上的 Esc
-    // 直接吞掉。只有手柄 B（circle）在首页路由为当前路由时才退出大屏，
-    // 避免对话框开着时按键穿透到首页触发退出。
-    if (event.logicalKey == LogicalKeyboardKey.escape) {
-      return KeyEventResult.handled;
-    }
-    if (action == Ps5InputAction.back && widget.onExitBigScreen != null) {
-      if (ModalRoute.of(context)?.isCurrent == true) {
-        Ps5UiSounds.back();
-        unawaited(widget.onExitBigScreen!());
-      }
-      return KeyEventResult.handled;
-    }
+    if (action == Ps5InputAction.back) return KeyEventResult.handled;
     return KeyEventResult.ignored;
   }
 
@@ -378,8 +366,18 @@ class _Ps5HomeState extends ConsumerState<_Ps5Home>
                                       (currentChild, previousChildren) => Stack(
                                         fit: StackFit.expand,
                                         children: [
-                                          ...previousChildren,
-                                          ?currentChild,
+                                          for (final child in [
+                                            ...previousChildren,
+                                            ?currentChild,
+                                          ])
+                                            ExcludeFocus(
+                                              key: child.key,
+                                              excluding: child != currentChild,
+                                              child: IgnorePointer(
+                                                ignoring: child != currentChild,
+                                                child: child,
+                                              ),
+                                            ),
                                         ],
                                       ),
                                   transitionBuilder: (child, animation) {
@@ -2997,6 +2995,7 @@ class _Ps5SettingsNavItem extends StatefulWidget {
 }
 
 class _Ps5SettingsNavItemState extends State<_Ps5SettingsNavItem> {
+  final _focusSound = Ps5FocusSound();
   bool _focused = false;
   bool _hovered = false;
 
@@ -3006,7 +3005,7 @@ class _Ps5SettingsNavItemState extends State<_Ps5SettingsNavItem> {
     return FocusableActionDetector(
       autofocus: widget.autofocus,
       onFocusChange: (value) {
-        if (value) Ps5UiSounds.tick();
+        _focusSound.onChange(value, defaultFocus: widget.autofocus);
         setState(() => _focused = value);
       },
       mouseCursor: SystemMouseCursors.click,

@@ -143,7 +143,6 @@ class _Ps5PlayerMenuState extends State<Ps5PlayerMenu> {
   }
 
   void _openPanel(_Ps5PlayerPanel panel) {
-    Ps5UiSounds.confirm();
     setState(() => _panel = panel);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _panelFocus.requestFocus();
@@ -513,7 +512,7 @@ class _Ps5PlayerMenuState extends State<Ps5PlayerMenu> {
               _Ps5PowerChoice(
                 icon: Icons.fullscreen_exit_rounded,
                 label: '退出大屏幕模式',
-                caption: '返回窗口化界面',
+                caption: '恢复之前的窗口状态',
                 sound: Ps5UiSound.back,
                 enabled: widget.onExitBigScreen != null,
                 onPressed: _activateExitBigScreen,
@@ -766,6 +765,7 @@ class _Ps5PlayerAction extends StatefulWidget {
 }
 
 class _Ps5PlayerActionState extends State<_Ps5PlayerAction> {
+  final _focusSound = Ps5FocusSound();
   bool _focused = false;
   bool _hovered = false;
   bool _pressed = false;
@@ -791,7 +791,7 @@ class _Ps5PlayerActionState extends State<_Ps5PlayerAction> {
           ? SystemMouseCursors.click
           : SystemMouseCursors.basic,
       onFocusChange: (value) {
-        if (value) Ps5UiSounds.tick();
+        _focusSound.onChange(value, defaultFocus: widget.autofocus);
         setState(() => _focused = value);
       },
       shortcuts: const {
@@ -1009,6 +1009,7 @@ class _Ps5PowerChoice extends StatefulWidget {
 }
 
 class _Ps5PowerChoiceState extends State<_Ps5PowerChoice> {
+  final _focusSound = Ps5FocusSound();
   bool _focused = false;
   bool _hovered = false;
 
@@ -1033,7 +1034,7 @@ class _Ps5PowerChoiceState extends State<_Ps5PowerChoice> {
           ? SystemMouseCursors.click
           : SystemMouseCursors.basic,
       onFocusChange: (value) {
-        if (value) Ps5UiSounds.tick();
+        _focusSound.onChange(value, defaultFocus: widget.autofocus);
         setState(() => _focused = value);
       },
       shortcuts: const {

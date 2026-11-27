@@ -33,12 +33,41 @@ class Ps5GameLibraryPage extends ConsumerStatefulWidget {
 
 class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
   final GlobalKey _filterButtonKey = GlobalKey();
+  final _scope = FocusScopeNode(debugLabel: 'PS5 game library');
+  final _tabFocusNodes = {
+    for (final tab in GameLibraryTab.values)
+      tab: FocusNode(debugLabel: 'PS5 library tab ${tab.name}'),
+  };
   GameLibraryTab _tab = GameLibraryTab.collection;
   GameLibrarySort _sort = GameLibrarySort.recentlyPlayed;
   GameLibraryPlatformFilter _platform = GameLibraryPlatformFilter.all;
   GameLibrarySourceFilter _source = GameLibrarySourceFilter.all;
   int _selectedIndex = 0;
   int _tabDirection = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    _focusSelectedTabAfterLayout(force: true);
+  }
+
+  @override
+  void dispose() {
+    for (final node in _tabFocusNodes.values) {
+      node.dispose();
+    }
+    _scope.dispose();
+    super.dispose();
+  }
+
+  void _focusSelectedTabAfterLayout({bool force = false}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || ModalRoute.isCurrentOf(context) == false) return;
+      if (force || !_scope.hasFocus || _scope.hasPrimaryFocus) {
+        _tabFocusNodes[_tab]!.requestFocus();
+      }
+    });
+  }
 
   bool get _filtersActive =>
       _platform != GameLibraryPlatformFilter.all ||
@@ -57,6 +86,7 @@ class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
       _tab = tab;
       _selectedIndex = 0;
     });
+    _focusSelectedTabAfterLayout();
   }
 
   String get _sortLabel => switch (_sort) {
@@ -225,7 +255,9 @@ class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
       footerLabel: '重置筛选',
       footerEnabled: _filtersActive,
     );
-    if (!mounted || result == null) return;
+    if (!mounted) return;
+    _focusSelectedTabAfterLayout();
+    if (result == null) return;
     setState(() {
       switch (result.itemId) {
         case 'sort':
@@ -315,8 +347,8 @@ class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
       _selectedIndex = games.isEmpty ? 0 : games.length - 1;
     }
     final actions = LibraryActions(context, ref);
-    return Focus(
-      autofocus: true,
+    return FocusScope(
+      node: _scope,
       onKeyEvent: (node, event) {
         if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
           return KeyEventResult.ignored;
@@ -350,6 +382,7 @@ class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
                       GameLibraryTab.siglus => 'Siglus',
                     },
                     selected: _tab == tab,
+                    focusNode: _tabFocusNodes[tab]!,
                     onPressed: () => _selectTab(tab),
                   ),
                 ],
@@ -437,7 +470,6 @@ class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
                                   ),
                                   entry: entry,
                                   selected: index == _selectedIndex,
-                                  autofocus: index == _selectedIndex,
                                   onFocus: () {
                                     if (_selectedIndex != index) {
                                       setState(() => _selectedIndex = index);
@@ -485,7 +517,17 @@ class _Ps5TabSlide extends StatelessWidget {
         return Stack(
           fit: StackFit.expand,
           clipBehavior: Clip.hardEdge,
-          children: [...previousChildren, ?currentChild],
+          children: [
+            for (final child in [...previousChildren, ?currentChild])
+              ExcludeFocus(
+                key: child.key,
+                excluding: child != currentChild,
+                child: IgnorePointer(
+                  ignoring: child != currentChild,
+                  child: child,
+                ),
+              ),
+          ],
         );
       },
       transitionBuilder: (child, animation) {
@@ -509,11 +551,13 @@ class _LibraryTab extends StatefulWidget {
   const _LibraryTab({
     required this.label,
     required this.selected,
+    required this.focusNode,
     required this.onPressed,
   });
 
   final String label;
   final bool selected;
+  final FocusNode focusNode;
   final VoidCallback onPressed;
 
   @override
@@ -521,14 +565,16 @@ class _LibraryTab extends StatefulWidget {
 }
 
 class _LibraryTabState extends State<_LibraryTab> {
+  final _focusSound = Ps5FocusSound();
   bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
     final active = widget.selected || _focused;
     return FocusableActionDetector(
+      focusNode: widget.focusNode,
       onFocusChange: (value) {
-        if (value) Ps5UiSounds.tick();
+        _focusSound.onChange(value, defaultFocus: widget.selected);
         setState(() => _focused = value);
       },
       shortcuts: const {
@@ -644,7 +690,6 @@ class _LibraryGridTile extends StatefulWidget {
     super.key,
     required this.entry,
     required this.selected,
-    required this.autofocus,
     required this.onFocus,
     required this.onOpen,
     required this.onMenu,
@@ -652,7 +697,6 @@ class _LibraryGridTile extends StatefulWidget {
 
   final GameEntry entry;
   final bool selected;
-  final bool autofocus;
   final VoidCallback onFocus;
   final VoidCallback onOpen;
   final VoidCallback onMenu;
@@ -662,11 +706,13 @@ class _LibraryGridTile extends StatefulWidget {
 }
 
 class _LibraryGridTileState extends State<_LibraryGridTile> {
+  final _focusNode = FocusNode(debugLabel: 'PS5 library game');
   Timer? _hoverTimer;
 
   @override
   void dispose() {
     _hoverTimer?.cancel();
+    _focusNode.dispose();
     super.dispose();
   }
 
@@ -674,7 +720,7 @@ class _LibraryGridTileState extends State<_LibraryGridTile> {
   Widget build(BuildContext context) {
     final active = widget.selected;
     return FocusableActionDetector(
-      autofocus: widget.autofocus,
+      focusNode: _focusNode,
       onFocusChange: (value) {
         if (value) {
           Ps5UiSounds.tick();
@@ -700,7 +746,9 @@ class _LibraryGridTileState extends State<_LibraryGridTile> {
         onEnter: (_) {
           _hoverTimer?.cancel();
           _hoverTimer = Timer(const Duration(milliseconds: 180), () {
-            if (mounted) widget.onFocus();
+            if (mounted && ModalRoute.isCurrentOf(context) == true) {
+              _focusNode.requestFocus();
+            }
           });
         },
         onExit: (_) {

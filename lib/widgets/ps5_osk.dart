@@ -316,6 +316,7 @@ class _OskKey extends StatefulWidget {
 }
 
 class _OskKeyState extends State<_OskKey> {
+  final _focusSound = Ps5FocusSound();
   bool _focused = false;
   bool _hovered = false;
 
@@ -330,7 +331,7 @@ class _OskKeyState extends State<_OskKey> {
         child: FocusableActionDetector(
           autofocus: widget.autofocus,
           onFocusChange: (value) {
-            if (value) Ps5UiSounds.tick();
+            _focusSound.onChange(value, defaultFocus: widget.autofocus);
             setState(() => _focused = value);
           },
           mouseCursor: SystemMouseCursors.click,
