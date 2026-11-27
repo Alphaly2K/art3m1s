@@ -114,34 +114,31 @@ void main() {
     );
   });
 
-  test(
-    'Sena archives need an engine marker and take priority over system.ini',
-    () {
-      final root = Directory.systemTemp.createTempSync('art3m1s_sena_');
-      addTearDown(() => root.deleteSync(recursive: true));
-      File.fromUri(root.uri.resolve('SYSTEM.INI')).writeAsStringSync('[boot]');
-      File.fromUri(root.uri.resolve('Data.PAC')).writeAsBytesSync([0]);
-      expect(
-        GameImporter.detectDirectoryEngine(root.path),
-        GameEngineKind.art3m1s,
-      );
+  test('system.ini pairs with PAC or PFS and prefers PFS when both exist', () {
+    final root = Directory.systemTemp.createTempSync('art3m1s_sena_');
+    addTearDown(() => root.deleteSync(recursive: true));
+    File.fromUri(root.uri.resolve('Data.PAC')).writeAsBytesSync([0]);
+    expect(
+      GameImporter.detectDirectoryEngine(root.path),
+      GameEngineKind.art3m1s,
+    );
 
-      File.fromUri(root.uri.resolve('PAL.DLL')).writeAsBytesSync([0]);
-      expect(
-        GameImporter.detectDirectoryEngine(root.path),
-        GameEngineKind.sena,
-      );
-    },
-  );
+    File.fromUri(root.uri.resolve('SYSTEM.INI')).writeAsStringSync('[boot]');
+    expect(GameImporter.detectDirectoryEngine(root.path), GameEngineKind.sena);
+    File.fromUri(root.uri.resolve('Data.PFS')).writeAsBytesSync([0]);
+    expect(
+      GameImporter.detectDirectoryEngine(root.path),
+      GameEngineKind.art3m1s,
+    );
+  });
 
   test(
-    'a Softpal script inside a PAC identifies a project with system.ini',
+    'a Softpal script inside a PAC identifies a project without system.ini',
     () {
       final parent = Directory.systemTemp.createTempSync('art3m1s_softpal_');
       addTearDown(() => parent.deleteSync(recursive: true));
       final root = Directory('${parent.path}${Platform.pathSeparator}game')
         ..createSync();
-      File.fromUri(root.uri.resolve('System.ini')).writeAsStringSync('[boot]');
       final pack = File.fromUri(root.uri.resolve('Data.PAC'));
       const bucket = 0x0c + 0x53 * 8;
       const record = 0x0c + 255 * 8;
@@ -169,9 +166,6 @@ void main() {
         ),
         GameEngineKind.sena,
       );
-
-      File.fromUri(root.uri.resolve('System.ini')).deleteSync();
-      expect(GameImporter.probeGameFolder(parent.path).projects, [root.path]);
     },
   );
 

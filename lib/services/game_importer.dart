@@ -338,6 +338,15 @@ class GameImporter {
     var hasSiglus = false;
     try {
       final entries = directory.listSync(followLinks: false);
+      final files = entries.whereType<File>();
+      if (files.any((file) => _isSystemIniName(_basename(file.path)))) {
+        if (files.any((file) => _isBasePfsPath(file.path))) {
+          return GameEngineKind.art3m1s;
+        }
+        if (files.any((file) => file.path.toLowerCase().endsWith('.pac'))) {
+          return GameEngineKind.sena;
+        }
+      }
       if (_hasSenaStartup(entries)) return GameEngineKind.sena;
       hasSiglus = _hasSiglusProject(directory, entries);
       for (final entity in entries) {
