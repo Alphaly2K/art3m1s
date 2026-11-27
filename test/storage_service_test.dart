@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:art3m1s/models/game_engine.dart';
 import 'package:art3m1s/models/game_entry.dart';
 import 'package:art3m1s/services/storage_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -28,11 +29,14 @@ void main() {
       expect(library.single.id, GameEntry.legacySaveIdForPath('/games/old'));
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString('game_library_recovery'), raw);
-      await StorageService.instance.updateLastPlayed('/games/old/');
-      expect(
-        StorageService.instance.getLibrary().single.lastPlayedAt,
-        isNotNull,
+      await StorageService.instance.updateLastPlayed(
+        '/games/old/',
+        engine: GameEngineKind.sena,
       );
+      final played = StorageService.instance.getLibrary().single;
+      expect(played.lastPlayedAt, isNotNull);
+      expect(played.engine, GameEngineKind.sena);
+      expect(played.id, library.single.id);
     },
   );
 }

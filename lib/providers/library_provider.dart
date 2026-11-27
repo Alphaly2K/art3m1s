@@ -110,8 +110,8 @@ class LibraryNotifier extends StateNotifier<List<GameEntry>> {
     state = lib;
   }
 
-  Future<void> markPlayed(String path) async {
-    await _storage.updateLastPlayed(path);
+  Future<void> markPlayed(GameEntry entry) async {
+    await _storage.updateLastPlayed(entry.path, engine: entry.engine);
     state = _storage.getLibrary();
   }
 

@@ -605,7 +605,7 @@ class LibraryActions {
       await ref.read(settingsProvider.notifier).ready;
       if (!context.mounted) return;
     }
-    await ref.read(libraryProvider.notifier).markPlayed(configured.path);
+    await ref.read(libraryProvider.notifier).markPlayed(configured);
     if (!context.mounted) return;
     final sessionHost = Ps5GameSessionScope.maybeOf(context);
     if (sessionHost != null) {

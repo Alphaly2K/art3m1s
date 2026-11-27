@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/game_engine.dart';
 import '../models/game_entry.dart';
 import 'app_data_paths.dart';
 import 'game_importer.dart';
@@ -133,13 +134,16 @@ class StorageService {
     await _saveLibrary(library);
   }
 
-  Future<void> updateLastPlayed(String path) async {
+  Future<void> updateLastPlayed(String path, {GameEngineKind? engine}) async {
     final library = getLibrary();
     final index = library.indexWhere(
       (g) => GameImporter.isSameLibraryPath(g.path, path),
     );
     if (index >= 0) {
-      library[index] = library[index].copyWith(lastPlayedAt: DateTime.now());
+      library[index] = library[index].copyWith(
+        lastPlayedAt: DateTime.now(),
+        engine: engine,
+      );
       await _saveLibrary(library);
     }
   }
