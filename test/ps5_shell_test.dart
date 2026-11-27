@@ -6,6 +6,7 @@ import 'package:art3m1s/models/game_engine.dart';
 import 'package:art3m1s/models/game_entry.dart';
 import 'package:art3m1s/providers/library_provider.dart';
 import 'package:art3m1s/services/storage_service.dart';
+import 'package:art3m1s/shell/ps5_game_library.dart';
 import 'package:art3m1s/shell/ps5_shell.dart';
 import 'package:art3m1s/widgets/ps5_file_picker.dart';
 import 'package:flutter/gestures.dart';
@@ -397,6 +398,120 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
     expect(find.text('Flutter App'), findsOneWidget);
+  });
+
+  testWidgets('library engine tabs and filter share all supported engines', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1080, 740));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          libraryProvider.overrideWith(
+            (ref) => _FakeLibraryNotifier([
+              for (final engine in GameEngineKind.values)
+                GameEntry(
+                  name: '${engine.label} sample',
+                  path: '/fixture/${engine.id}',
+                  source: GameSource.directory,
+                  engine: engine,
+                  addedAt: DateTime(2026, 9, 13),
+                ),
+            ]),
+          ),
+        ],
+        child: MaterialApp(
+          home: Scaffold(body: Ps5GameLibraryPage(onClose: () {})),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    Finder tab(String id) => find.byKey(ValueKey('ps5-library-tab-$id'));
+    Color underline(String id) {
+      final indicator = tester.widget<AnimatedContainer>(
+        find.descendant(of: tab(id), matching: find.byType(AnimatedContainer)),
+      );
+      final decoration = indicator.decoration! as BoxDecoration;
+      return (decoration.border! as Border).bottom.color;
+    }
+
+    for (final engine in GameEngineKind.values) {
+      expect(tab(engine.id), findsOneWidget);
+    }
+    expect(underline('collection'), Ps5Colors.text);
+    await tester.tap(tab('sena'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 470));
+    expect(underline('collection'), Colors.transparent);
+    expect(underline('sena'), Ps5Colors.text);
+    expect(find.text('全部：1'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ps5-game-library-tile-/fixture/sena')),
+      findsOneWidget,
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'PS5 library tab katze',
+    );
+    expect(underline('katze'), Colors.transparent);
+    expect(underline('sena'), Ps5Colors.text);
+    await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonA);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 470));
+    expect(underline('katze'), Ps5Colors.text);
+    expect(
+      find.byKey(const ValueKey('ps5-game-library-tile-/fixture/katze')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('ps5-game-library-tile-/fixture/sena')),
+      findsNothing,
+    );
+
+    await tester.ensureVisible(tab('collection'));
+    await tester.tap(tab('collection'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 470));
+    final menu = find.byKey(const ValueKey('ps5-list-menu'));
+    final filterButton = find.byKey(
+      const ValueKey('ps5-library-filter-button'),
+    );
+    Future<void> openEngineFilter() async {
+      await tester.tap(filterButton);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.byKey(const ValueKey('ps5-menu-item-engine')));
+      await tester.pump();
+    }
+
+    await openEngineFilter();
+    for (final engine in GameEngineKind.values) {
+      expect(
+        find.descendant(of: menu, matching: find.text(engine.label)),
+        findsOneWidget,
+      );
+    }
+    await tester.tap(
+      find.descendant(of: menu, matching: find.text(GameEngineKind.sena.label)),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('全部：1'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ps5-game-library-tile-/fixture/sena')),
+      findsOneWidget,
+    );
+
+    await openEngineFilter();
+    await tester.tap(find.descendant(of: menu, matching: find.text('全部')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('全部：${GameEngineKind.values.length}'), findsOneWidget);
   });
 
   testWidgets('only the dedicated exit control leaves big screen', (
