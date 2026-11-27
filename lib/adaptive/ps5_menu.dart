@@ -189,10 +189,10 @@ class _Ps5ListMenuDialogState<T> extends State<_Ps5ListMenuDialog<T>> {
     if (_inFlyout) {
       final choices = _items[_index].item.choices;
       if (choices.isEmpty) return;
+      final next = (_flyoutIndex + delta).clamp(0, choices.length - 1);
+      if (next == _flyoutIndex) return;
       Ps5UiSounds.tick();
-      setState(() {
-        _flyoutIndex = (_flyoutIndex + delta).clamp(0, choices.length - 1);
-      });
+      setState(() => _flyoutIndex = next);
       return;
     }
     var next = _index;
