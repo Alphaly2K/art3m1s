@@ -660,6 +660,7 @@ final class ArtemisV2EngineRuntime extends UnsupportedEngineRuntime
   Future<int?> enableSharedTexture({
     int? outputWidth,
     int? outputHeight,
+    bool nativeResolution = false,
   }) async {
     final session = _session;
     if (session == null || _closed || !_residency.isRunning) return null;
@@ -672,7 +673,8 @@ final class ArtemisV2EngineRuntime extends UnsupportedEngineRuntime
         revision == _surfaceRevision;
 
     final spatialScale =
-        session.supportsSpatialUpscaling &&
+        !nativeResolution &&
+            session.supportsSpatialUpscaling &&
             width > stage.$1 &&
             height > stage.$2
         ? authoredSceneRenderScale(

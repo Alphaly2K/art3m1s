@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
@@ -671,12 +672,25 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     );
   }
 
-  ({int width, int height}) _desiredSharedTextureExtent() =>
-      _renderOutputExtent(
-        !Platform.isMacOS && _bridge.supportsSpatialUpscaling
-            ? ref.read(settingsProvider).renderOutputMode
-            : RenderOutputMode.original,
-      );
+  ({int width, int height}) _desiredSharedTextureExtent() {
+    final mode = ref.read(settingsProvider).renderOutputMode;
+    if (!_bridge.supportsSpatialUpscaling) {
+      return _renderOutputExtent(RenderOutputMode.original);
+    }
+    if (!Platform.isMacOS) return _renderOutputExtent(mode);
+    if (_bridge is! ArtemisV2EngineRuntime) {
+      return _renderOutputExtent(RenderOutputMode.original);
+    }
+    final target = _renderOutputExtent(mode);
+    final fit = math.min(target.width / _stageW, target.height / _stageH);
+    // Use some of the output pixel budget for native text and leave the
+    // remaining scale to the Host's post-processing passes.
+    final density = math.min(2.0, math.sqrt(fit));
+    return (
+      width: (_stageW * density).floor(),
+      height: (_stageH * density).floor(),
+    );
+  }
 
   void _configureRenderOutput(({int width, int height}) extent) {
     final hasLargerTarget = extent.width > _stageW && extent.height > _stageH;
@@ -773,10 +787,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           _sharedTextureReady = false;
           setState(() {});
         }
-        await _bridge.enableSharedTexture(
-          outputWidth: extent.width,
-          outputHeight: extent.height,
-        );
+        final bridge = _bridge;
+        if (Platform.isMacOS && bridge is ArtemisV2EngineRuntime) {
+          await bridge.enableSharedTexture(
+            outputWidth: extent.width,
+            outputHeight: extent.height,
+            nativeResolution: true,
+          );
+        } else {
+          await bridge.enableSharedTexture(
+            outputWidth: extent.width,
+            outputHeight: extent.height,
+          );
+        }
         _hostUpscaling = null;
         await _configureHostUpscaling();
         if (_bridge is! AsyncTextureRuntime) _configureRenderOutput(extent);
