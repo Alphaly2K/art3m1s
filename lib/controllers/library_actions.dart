@@ -380,21 +380,15 @@ class LibraryActions {
     return _ResolvedGameMetadata(info.title, coverPath, manifest?.vndbId);
   }
 
-  /// 引擎识别优先级:manifest 显式声明 > 目录标记探测 > PFS 归档。
-  /// PFS 是 Artemis 专属格式(`GameEngineKind.supportsPfsArchives`),
-  /// 没有 manifest 声明时一律按 Artemis 处理。
   GameEngineKind _resolveProjectEngine(
     GameManifest? manifest,
     String path,
     GameSource source,
-  ) {
-    final manifestEngine = manifest?.engine;
-    if (manifestEngine != null) return manifestEngine;
-    if (source == GameSource.directory) {
-      return GameImporter.detectDirectoryEngine(path);
-    }
-    return GameEngineKind.art3m1s;
-  }
+  ) => GameImporter.resolveProjectEngine(
+    path,
+    isArchive: source == GameSource.pfsArchive,
+    declaredEngine: manifest?.engine,
+  );
 
   List<DiscoveredGame> _discoverGames(String path) {
     final probe = GameImporter.probeGameFolder(path);

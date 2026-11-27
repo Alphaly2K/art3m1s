@@ -6,6 +6,7 @@ import '../engine/engine_archive.dart';
 import '../models/game_engine.dart';
 import '../models/game_entry.dart';
 import '../models/input_gate.dart';
+import 'game_importer.dart';
 import 'logger.dart';
 
 /// 项目清单（manifest）：游戏目录或 PFS 归档内的 `art3m1s.json`，记录游戏信息
@@ -201,9 +202,13 @@ class GameManifest {
         : entry.katzeScriptEncoding,
   );
 
-  GameEntry applyTo(GameEntry entry, {String? manifestPath}) {
+  GameEntry applyTo(
+    GameEntry entry, {
+    String? manifestPath,
+    GameEngineKind? resolvedEngine,
+  }) {
     // 按条目引擎过滤:RFVP 等引擎不支持的字段即使在旧清单里存在也不应用。
-    final kind = engine ?? entry.engine;
+    final kind = resolvedEngine ?? engine ?? entry.engine;
     return entry.copyWith(
       displayName: name ?? entry.displayName,
       translationEnabled: _supports(kind, GameSettingField.translationEnabled)
@@ -221,7 +226,7 @@ class GameManifest {
           ? inputGate ?? entry.inputGate
           : entry.inputGate,
       vndbId: vndbId ?? entry.vndbId,
-      engine: engine ?? entry.engine,
+      engine: kind,
       fontOverridePath: _supports(kind, GameSettingField.fontOverride)
           ? fontOverride ?? entry.fontOverridePath
           : entry.fontOverridePath,
@@ -328,8 +333,17 @@ class GameManifest {
       manifestPath: path,
       engine: entry.engine,
     );
-    return manifest?.applyTo(entry, manifestPath: path) ??
-        entry.copyWith(manifestPath: path);
+    final engine = GameImporter.resolveProjectEngine(
+      entry.path,
+      isArchive: entry.source == GameSource.pfsArchive,
+      declaredEngine: manifest?.engine ?? entry.engine,
+    );
+    return manifest?.applyTo(
+          entry,
+          manifestPath: path,
+          resolvedEngine: engine,
+        ) ??
+        entry.copyWith(manifestPath: path, engine: engine);
   }
 
   static Future<GameManifest?> _discoverDirectory(String root) async {

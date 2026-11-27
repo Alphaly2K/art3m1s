@@ -309,6 +309,20 @@ class GameImporter {
     return GameEngineKind.art3m1s;
   }
 
+  static GameEngineKind resolveProjectEngine(
+    String path, {
+    required bool isArchive,
+    GameEngineKind? declaredEngine,
+  }) {
+    if (isArchive ||
+        (declaredEngine != null && declaredEngine != GameEngineKind.art3m1s)) {
+      return declaredEngine ?? GameEngineKind.art3m1s;
+    }
+    final detected = detectDirectoryEngine(path);
+    if (detected == GameEngineKind.siglus) return detected;
+    return declaredEngine ?? detected;
+  }
+
   /// 资料库路径比较:去掉尾部分隔符,并把 iOS 的 `/private/var` 折成 `/var`。
   static String normalizeLibraryPath(String path) {
     var normalized = path.trim().replaceAll('\\', '/');

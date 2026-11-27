@@ -4,10 +4,52 @@ import 'dart:io';
 import 'package:art3m1s/models/game_engine.dart';
 import 'package:art3m1s/models/game_entry.dart';
 import 'package:art3m1s/models/input_gate.dart';
+import 'package:art3m1s/services/game_importer.dart';
 import 'package:art3m1s/services/game_manifest.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'Siglus markers override a legacy Artemis manifest on import and launch',
+    () async {
+      final root = Directory.systemTemp.createTempSync(
+        'art3m1s_siglus_manifest_',
+      );
+      addTearDown(() => root.deleteSync(recursive: true));
+      File.fromUri(root.uri.resolve('Scene.pck')).writeAsBytesSync([1]);
+      File.fromUri(root.uri.resolve('Gameexe.ini')).writeAsStringSync('');
+      File.fromUri(root.uri.resolve('art3m1s.json')).writeAsStringSync(
+        '{"engine":"art3m1s","name":"Localized title","translationEnabled":true}',
+      );
+      final manifest = await GameManifest.loadForProject(
+        root.path,
+        GameSource.directory,
+      );
+      expect(manifest?.engine, GameEngineKind.art3m1s);
+      expect(
+        GameImporter.resolveProjectEngine(
+          root.path,
+          isArchive: false,
+          declaredEngine: manifest?.engine,
+        ),
+        GameEngineKind.siglus,
+      );
+      final entry = GameEntry(
+        id: 'saved-entry',
+        name: 'Original title',
+        path: root.path,
+        source: GameSource.directory,
+        engine: GameEngineKind.art3m1s,
+        addedAt: DateTime(2026),
+      );
+      final loaded = await GameManifest.loadEntrySettings(entry);
+      expect(loaded.engine, GameEngineKind.siglus);
+      expect(loaded.id, entry.id);
+      expect(loaded.displayName, 'Localized title');
+      expect(loaded.translationEnabled, isTrue);
+    },
+  );
+
   test('CatSystem2 script encoding survives library and manifest writes', () {
     final entry = GameEntry(
       name: 'CatSystem2',
