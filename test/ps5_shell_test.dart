@@ -130,7 +130,7 @@ void main() {
     expect(find.text('上次游玩'), findsOneWidget);
     expect(find.text('加入资料库'), findsOneWidget);
     expect(find.text('运行引擎'), findsOneWidget);
-    expect(find.text('来源'), findsOneWidget);
+    expect(find.text('来源'), findsNothing);
     expect(
       tester
           .widget<AnimatedOpacity>(
@@ -418,6 +418,13 @@ void main() {
                   engine: engine,
                   addedAt: DateTime(2026, 9, 13),
                 ),
+              GameEntry(
+                name: 'Artemis archive',
+                path: '/fixture/archive.pfs',
+                source: GameSource.pfsArchive,
+                engine: GameEngineKind.art3m1s,
+                addedAt: DateTime(2026, 9, 13),
+              ),
             ]),
           ),
         ],
@@ -441,6 +448,17 @@ void main() {
       expect(tab(engine.id), findsOneWidget);
     }
     expect(underline('collection'), Ps5Colors.text);
+    await tester.tap(tab('art3m1s'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 470));
+    expect(find.text('全部：2'), findsOneWidget);
+    for (final path in ['art3m1s', 'archive.pfs']) {
+      expect(
+        find.byKey(ValueKey('ps5-game-library-tile-/fixture/$path')),
+        findsOneWidget,
+      );
+    }
+    await tester.ensureVisible(tab('sena'));
     await tester.tap(tab('sena'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 470));
@@ -490,6 +508,7 @@ void main() {
     }
 
     await openEngineFilter();
+    expect(find.text('来源'), findsNothing);
     for (final engine in GameEngineKind.values) {
       expect(
         find.descendant(of: menu, matching: find.text(engine.label)),
@@ -511,7 +530,7 @@ void main() {
     await tester.tap(find.descendant(of: menu, matching: find.text('全部')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('全部：${GameEngineKind.values.length}'), findsOneWidget);
+    expect(find.text('全部：${GameEngineKind.values.length + 1}'), findsOneWidget);
   });
 
   testWidgets('only the dedicated exit control leaves big screen', (

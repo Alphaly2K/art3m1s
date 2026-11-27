@@ -1352,9 +1352,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               lastPlayedAt: widget.lastPlayedAt,
               sessionStartedAt: _sessionStartedAt,
               engineLabel: widget.engine.label,
-              sourceLabel: widget.source == GameSource.directory
-                  ? '工程目录'
-                  : 'PFS 归档',
               screenshotPath: _latestScreenshotPath,
               screenshotBusy: _screenshotBusy,
               screenshotMessage: _screenshotMessage,

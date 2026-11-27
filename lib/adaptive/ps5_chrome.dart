@@ -61,7 +61,6 @@ class Ps5GamePlayInfo extends StatefulWidget {
     super.key,
     required this.addedAt,
     required this.engineLabel,
-    required this.sourceLabel,
     this.lastPlayedAt,
     this.sessionStartedAt,
     this.screenshotPath,
@@ -72,7 +71,6 @@ class Ps5GamePlayInfo extends StatefulWidget {
   final DateTime? lastPlayedAt;
   final DateTime? sessionStartedAt;
   final String engineLabel;
-  final String sourceLabel;
   final String? screenshotPath;
   final bool compact;
 
@@ -126,7 +124,6 @@ class _Ps5GamePlayInfoState extends State<Ps5GamePlayInfo> {
       ),
       (label: '加入资料库', value: _date(widget.addedAt)),
       (label: '运行引擎', value: widget.engineLabel),
-      (label: '来源', value: widget.sourceLabel),
     ];
     final screenshotPath = widget.screenshotPath;
     final screenshot = screenshotPath == null ? null : File(screenshotPath);

@@ -39,10 +39,7 @@ class LibraryActions {
   /// PS5 桌面壳走内置大屏文件浏览器,其它桌面壳沿用系统目录选择器;
   /// iOS 用 `scanIosAppFolder` 扫描 App 文件夹。
   ///
-  /// 探测同时覆盖两类游戏:解包工程目录(system.ini → Artemis,
-  /// `.hcb` → RFVP)和打包成 PFS 归档的 Artemis 游戏(没有外露 system.ini,
-  /// 以 base `.pfs` 文件为标记)。位于已识别工程目录内部的 .pfs 是该工程的
-  /// 资源包,不重复登记为独立游戏。
+  /// 发现游戏入口后识别引擎。项目目录内的资源包随该游戏加载。
   Future<void> pickDirectory() async {
     final path = await _pickImportDirectory();
     if (path == null || !context.mounted) return;

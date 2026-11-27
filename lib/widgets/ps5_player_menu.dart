@@ -62,7 +62,6 @@ class Ps5PlayerMenu extends StatefulWidget {
     required this.showFps,
     required this.addedAt,
     required this.engineLabel,
-    required this.sourceLabel,
     required this.masterVolume,
     required this.onShowFpsChanged,
     required this.onResume,
@@ -85,7 +84,6 @@ class Ps5PlayerMenu extends StatefulWidget {
   final DateTime? lastPlayedAt;
   final DateTime? sessionStartedAt;
   final String engineLabel;
-  final String sourceLabel;
   final String? screenshotPath;
   final bool screenshotBusy;
   final String? screenshotMessage;
@@ -249,7 +247,6 @@ class _Ps5PlayerMenuState extends State<Ps5PlayerMenu> {
                                 lastPlayedAt: widget.lastPlayedAt,
                                 sessionStartedAt: widget.sessionStartedAt,
                                 engineLabel: widget.engineLabel,
-                                sourceLabel: widget.sourceLabel,
                               ),
                               if (widget.screenshotMessage != null) ...[
                                 const SizedBox(height: 8),
@@ -573,7 +570,6 @@ class _Ps5PlayerInfoRail extends StatelessWidget {
     required this.title,
     required this.addedAt,
     required this.engineLabel,
-    required this.sourceLabel,
     this.lastPlayedAt,
     this.sessionStartedAt,
     this.screenshotPath,
@@ -584,7 +580,6 @@ class _Ps5PlayerInfoRail extends StatelessWidget {
   final DateTime? lastPlayedAt;
   final DateTime? sessionStartedAt;
   final String engineLabel;
-  final String sourceLabel;
   final String? screenshotPath;
 
   @override
@@ -623,7 +618,6 @@ class _Ps5PlayerInfoRail extends StatelessWidget {
             lastPlayedAt: lastPlayedAt,
             sessionStartedAt: sessionStartedAt,
             engineLabel: engineLabel,
-            sourceLabel: sourceLabel,
             screenshotPath: screenshotPath,
             compact: compact,
           ),

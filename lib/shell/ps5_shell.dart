@@ -1634,7 +1634,6 @@ class _HeroCopySwitcherState extends State<_HeroCopySwitcher>
   Widget build(BuildContext context) {
     final meta = <String>[
       _shown.engine.label,
-      _shown.source == GameSource.directory ? '工程目录' : 'PFS',
       if (_shown.translationEnabled) '翻译',
     ].join(' · ');
     return Focus(
@@ -1693,9 +1692,6 @@ class _HeroCopySwitcherState extends State<_HeroCopySwitcher>
                               addedAt: _shown.addedAt,
                               lastPlayedAt: _shown.lastPlayedAt,
                               engineLabel: _shown.engine.label,
-                              sourceLabel: _shown.source == GameSource.directory
-                                  ? '工程目录'
-                                  : 'PFS 归档',
                             ),
                             const SizedBox(height: 22),
                           ],

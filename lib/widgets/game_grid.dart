@@ -152,9 +152,7 @@ class _CoverImage extends StatelessWidget {
         ColoredBox(
           color: const Color(0xFFE8E8ED),
           child: Icon(
-            entry.source == GameSource.pfsArchive
-                ? Icons.inventory_2_outlined
-                : Icons.folder_outlined,
+            Icons.sports_esports_outlined,
             size: 42,
             color: const Color(0xFF8E8E93),
           ),
@@ -285,9 +283,7 @@ class _MaterialGameCardState extends State<_MaterialGameCard> {
                       placeholder: ColoredBox(
                         color: scheme.surfaceContainerHighest,
                         child: Icon(
-                          widget.entry.source == GameSource.pfsArchive
-                              ? Icons.inventory_2_outlined
-                              : Icons.folder_outlined,
+                          Icons.sports_esports_outlined,
                           size: 42,
                           color: scheme.onSurfaceVariant,
                         ),
@@ -373,9 +369,7 @@ class _MiuixGameCard extends StatelessWidget {
                 placeholder: ColoredBox(
                   color: theme.colors.surfaceContainerHigh,
                   child: Icon(
-                    entry.source == GameSource.pfsArchive
-                        ? Icons.inventory_2_outlined
-                        : Icons.folder_outlined,
+                    Icons.sports_esports_outlined,
                     size: 42,
                     color: theme.colors.onSurfaceVariantSummary,
                   ),
@@ -466,9 +460,7 @@ class _CupertinoGameCard extends StatelessWidget {
                   placeholder: ColoredBox(
                     color: placeholder,
                     child: Icon(
-                      entry.source == GameSource.pfsArchive
-                          ? CupertinoIcons.archivebox
-                          : CupertinoIcons.folder,
+                      CupertinoIcons.game_controller,
                       size: 42,
                       color: iconColor,
                     ),
@@ -580,9 +572,7 @@ class _MacosGameCardState extends State<_MacosGameCard> {
                             ? const Color(0xFF3A3A3C)
                             : const Color(0xFFE8E8ED),
                         child: MacosIcon(
-                          widget.entry.source == GameSource.pfsArchive
-                              ? CupertinoIcons.archivebox
-                              : CupertinoIcons.folder,
+                          CupertinoIcons.game_controller,
                           size: 36,
                           color: MacosColors.systemGrayColor,
                         ),
@@ -684,9 +674,7 @@ class _FluentGameCardState extends State<_FluentGameCard> {
                           placeholder: ColoredBox(
                             color: theme.resources.controlFillColorDefault,
                             child: Icon(
-                              widget.entry.source == GameSource.pfsArchive
-                                  ? fluent.FluentIcons.archive
-                                  : fluent.FluentIcons.folder_open,
+                              fluent.FluentIcons.game,
                               size: 36,
                               color: theme.resources.textFillColorSecondary,
                             ),
@@ -761,7 +749,7 @@ class LibraryEmptyState extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            '添加已解包的工程目录或 PFS 归档',
+            '选择存放游戏的文件夹',
             style: TextStyle(
               fontSize: 13,
               color: secondary,

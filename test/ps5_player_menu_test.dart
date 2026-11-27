@@ -144,7 +144,6 @@ class _MenuProbeState extends State<_MenuProbe> {
                 lastPlayedAt: DateTime(2026, 9, 12, 21, 30),
                 sessionStartedAt: DateTime(2026, 9, 13, 22, 0),
                 engineLabel: 'Artemis',
-                sourceLabel: '工程目录',
                 masterVolume: 0.6,
                 now: () => DateTime(2026, 9, 13, 22, 15),
                 onShowFpsChanged: (value) => setState(() => _showFps = value),

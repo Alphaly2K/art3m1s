@@ -23,8 +23,6 @@ final _libraryTabs = <({String id, String label, GameEngineKind? engine})>[
     (id: engine.id, label: engine.label, engine: engine),
 ];
 
-enum GameLibrarySourceFilter { all, directory, pfs }
-
 class Ps5GameLibraryPage extends ConsumerStatefulWidget {
   const Ps5GameLibraryPage({super.key, required this.onClose});
 
@@ -44,7 +42,6 @@ class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
   int _tabIndex = 0;
   GameLibrarySort _sort = GameLibrarySort.recentlyPlayed;
   GameEngineKind? _engineFilter;
-  GameLibrarySourceFilter _source = GameLibrarySourceFilter.all;
   int _selectedIndex = 0;
   int _tabDirection = 1;
 
@@ -72,9 +69,6 @@ class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
     });
   }
 
-  bool get _filtersActive =>
-      _engineFilter != null || _source != GameLibrarySourceFilter.all;
-
   Rect? _filterAnchor() {
     final box = _filterButtonKey.currentContext?.findRenderObject();
     if (box is! RenderBox || !box.hasSize) return null;
@@ -97,12 +91,6 @@ class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
     GameLibrarySort.nameZa => '名称（Z - A）',
   };
 
-  String get _sourceLabel => switch (_source) {
-    GameLibrarySourceFilter.all => '全部',
-    GameLibrarySourceFilter.directory => '工程目录',
-    GameLibrarySourceFilter.pfs => 'PFS',
-  };
-
   List<GameEntry> _visibleGames(List<GameEntry> library) {
     Iterable<GameEntry> games = library;
     final category = _libraryTabs[_tabIndex].engine;
@@ -113,15 +101,6 @@ class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
     if (engineFilter != null) {
       games = games.where((entry) => entry.engine == engineFilter);
     }
-    games = switch (_source) {
-      GameLibrarySourceFilter.all => games,
-      GameLibrarySourceFilter.directory => games.where(
-        (entry) => entry.source == GameSource.directory,
-      ),
-      GameLibrarySourceFilter.pfs => games.where(
-        (entry) => entry.source == GameSource.pfsArchive,
-      ),
-    };
     final list = games.toList();
     int byName(GameEntry a, GameEntry b) => a.displayNameOrName
         .toLowerCase()
@@ -186,27 +165,11 @@ class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
                   Ps5MenuChoice(value: engine, label: engine.label),
               ],
             ),
-            Ps5MenuItem(
-              id: 'source',
-              label: '来源',
-              trailing: _source == GameLibrarySourceFilter.all
-                  ? null
-                  : _sourceLabel,
-              value: _source,
-              choices: const [
-                Ps5MenuChoice(value: GameLibrarySourceFilter.all, label: '全部'),
-                Ps5MenuChoice(
-                  value: GameLibrarySourceFilter.directory,
-                  label: '工程目录',
-                ),
-                Ps5MenuChoice(value: GameLibrarySourceFilter.pfs, label: 'PFS'),
-              ],
-            ),
           ],
         ),
       ],
       footerLabel: '重置筛选',
-      footerEnabled: _filtersActive,
+      footerEnabled: _engineFilter != null,
     );
     if (!mounted) return;
     _focusSelectedTabAfterLayout();
@@ -217,11 +180,8 @@ class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
           _sort = result.value as GameLibrarySort? ?? _sort;
         case 'engine':
           _engineFilter = result.value as GameEngineKind?;
-        case 'source':
-          _source = result.value as GameLibrarySourceFilter? ?? _source;
         case 'reset':
           _engineFilter = null;
-          _source = GameLibrarySourceFilter.all;
       }
     });
   }

@@ -10,6 +10,8 @@ class GameEntry {
   final String id;
   final String name;
   final String path;
+
+  /// 游戏入口的存储形式，供资源读取和清单定位使用。
   final GameSource source;
   final GameEngineKind engine;
   final DateTime addedAt;
