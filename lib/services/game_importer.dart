@@ -319,7 +319,9 @@ class GameImporter {
       return declaredEngine ?? GameEngineKind.art3m1s;
     }
     final detected = detectDirectoryEngine(path);
-    if (detected == GameEngineKind.siglus) return detected;
+    if (detected == GameEngineKind.siglus || detected == GameEngineKind.sena) {
+      return detected;
+    }
     return declaredEngine ?? detected;
   }
 
