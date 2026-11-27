@@ -3155,7 +3155,16 @@ class _Ps5SettingsPage extends ConsumerWidget {
                           if (value != null) notifier.setBackend(value);
                         },
                       ),
-                      if (supportsSpatialUpscalingSettings(settings.backend))
+                      if (Platform.isMacOS)
+                        Ps5SettingRow(
+                          label: 'Anime4K',
+                          caption: '对共享纹理执行 2× 超分',
+                          trailing: settings.anime4k ? '开启' : '关闭',
+                          onPressed: () =>
+                              notifier.setAnime4k(!settings.anime4k),
+                        ),
+                      if (!(Platform.isMacOS && settings.anime4k) &&
+                          supportsSpatialUpscalingSettings(settings.backend))
                         Ps5SettingRow(
                           label: '超分输出',
                           caption: renderOutputDescription(
@@ -3190,7 +3199,8 @@ class _Ps5SettingsPage extends ConsumerWidget {
                             }
                           },
                         ),
-                      if (supportsSpatialUpscalingSettings(settings.backend) &&
+                      if (!(Platform.isMacOS && settings.anime4k) &&
+                          supportsSpatialUpscalingSettings(settings.backend) &&
                           settings.renderOutputMode == RenderOutputMode.custom)
                         Ps5SettingRow(
                           label: '自定义分辨率',

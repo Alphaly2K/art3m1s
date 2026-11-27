@@ -70,6 +70,30 @@ class MainFlutterWindow: NSWindow {
     super.toggleFullScreen(nil)
   }
 
+  private func registerUpscaling(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "art3m1s/upscaling", binaryMessenger: messenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "setAnime4k" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      guard let self, let args = call.arguments as? [String: Any],
+            let textureId = args["textureId"] as? Int64, let enabled = args["enabled"] as? Bool else {
+        result(FlutterError(code: "invalid_upscaling_request", message: nil, details: nil))
+        return
+      }
+      do {
+        if try self.sharedTextureHost?.setAnime4k(textureId: textureId, enabled: enabled) == true {
+          result(true)
+        } else {
+          result(try self.artemisV2?.setAnime4k(textureId: textureId, enabled: enabled) ?? false)
+        }
+      } catch {
+        result(FlutterError(code: "anime4k_failed", message: error.localizedDescription, details: nil))
+      }
+    }
+  }
+
   override func awakeFromNib() {
     let windowFrame = self.frame
     let macOSWindowUtilsViewController = MacOSWindowUtilsViewController()
@@ -91,6 +115,7 @@ class MainFlutterWindow: NSWindow {
     )
     registerDesktopWindow(messenger: textureRegistrar.messenger)
     KrkrProjectFiles.register(messenger: textureRegistrar.messenger)
+    registerUpscaling(messenger: textureRegistrar.messenger)
     sharedTextureHost = Art3m1sSharedTextureHost(registrar: textureRegistrar)
     if let directory = Bundle.main.executableURL?.deletingLastPathComponent() {
       let core = directory.appendingPathComponent("libart3m1s_artemis_core.dylib").path
@@ -177,6 +202,12 @@ private final class Art3m1sSharedTextureHost: NSObject {
     return ["textureId": textureId, "kind": 2, "handle": texture.ioSurfaceAddress]
   }
 
+  func setAnime4k(textureId: Int64, enabled: Bool) throws -> Bool {
+    guard self.textureId == textureId, let texture else { return false }
+    try texture.setAnime4k(enabled)
+    return true
+  }
+
   private func releaseTexture() {
     if let textureId {
       registry.unregisterTexture(textureId)
@@ -186,9 +217,11 @@ private final class Art3m1sSharedTextureHost: NSObject {
   }
 }
 
-private final class Art3m1sSharedTexture: NSObject, FlutterTexture {
+final class Art3m1sSharedTexture: NSObject, FlutterTexture {
   let pixelBuffer: CVPixelBuffer
   let ioSurfaceAddress: Int64
+  private let upscaleLock = NSLock()
+  private var upscaler: Anime4kUpscaler?
 
   init(width: Int, height: Int) throws {
     let attributes: [CFString: Any] = [
@@ -221,7 +254,27 @@ private final class Art3m1sSharedTexture: NSObject, FlutterTexture {
     super.init()
   }
 
+  func setAnime4k(_ enabled: Bool) throws {
+    try upscaleLock.withLock {
+      if enabled, upscaler == nil {
+        upscaler = try Anime4kUpscaler(buffer: pixelBuffer)
+      } else if !enabled {
+        upscaler = nil
+      }
+    }
+  }
+
   func copyPixelBuffer() -> Unmanaged<CVPixelBuffer>? {
-    Unmanaged.passRetained(pixelBuffer)
+    upscaleLock.withLock {
+      if let upscaler {
+        do {
+          return .passRetained(try upscaler.upscale())
+        } catch {
+          NSLog("[Anime4K] Output unavailable: \(error)")
+          self.upscaler = nil
+        }
+      }
+      return .passRetained(pixelBuffer)
+    }
   }
 }

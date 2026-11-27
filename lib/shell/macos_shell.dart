@@ -255,7 +255,16 @@ class _MacosSettingsPage extends ConsumerWidget {
                           },
                         ),
                       ),
-                      if (supportsSpatialUpscalingSettings(settings.backend))
+                      _SettingRow(
+                        label: 'Anime4K',
+                        caption: '对共享纹理执行 2× 超分',
+                        control: MacosSwitch(
+                          value: settings.anime4k,
+                          onChanged: notifier.setAnime4k,
+                        ),
+                      ),
+                      if (!settings.anime4k &&
+                          supportsSpatialUpscalingSettings(settings.backend))
                         _SettingRow(
                           label: '超分输出',
                           caption: renderOutputDescription(
@@ -277,7 +286,8 @@ class _MacosSettingsPage extends ConsumerWidget {
                             },
                           ),
                         ),
-                      if (supportsSpatialUpscalingSettings(settings.backend) &&
+                      if (!settings.anime4k &&
+                          supportsSpatialUpscalingSettings(settings.backend) &&
                           settings.renderOutputMode == RenderOutputMode.custom)
                         _SettingRow(
                           label: '自定义分辨率',

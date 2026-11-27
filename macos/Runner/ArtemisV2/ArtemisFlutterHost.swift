@@ -225,8 +225,8 @@ private enum ArtemisFlutterError: Error {
                 throw ArtemisFlutterError.invalidArguments
             }
             try detach(session)
-            let texture = try Texture(width: width, height: height)
-            try session.core.setSurface(texture.buffer, spatialScale: Float(scale))
+            let texture = try Art3m1sSharedTexture(width: width, height: height)
+            try session.core.setSurface(texture.pixelBuffer, spatialScale: Float(scale))
             let textureID = registry.register(texture)
             session.texture = (textureID, texture)
             return textureID
@@ -433,9 +433,17 @@ private enum ArtemisFlutterError: Error {
 }
 
 private extension ArtemisFlutterHost {
+    func setAnime4k(textureId: Int64, enabled: Bool) throws -> Bool {
+        guard let texture = sessions.values.first(where: { $0.texture?.id == textureId })?.texture?.texture else {
+            return false
+        }
+        try texture.setAnime4k(enabled)
+        return true
+    }
+
     final class Session {
         let core: ArtemisMacSession
-        var texture: (id: Int64, texture: Texture)?
+        var texture: (id: Int64, texture: Art3m1sSharedTexture)?
         var requests: [UInt64: ArtemisMacEvent] = [:]
         var videos: [UInt64: ArtemisFlutterVideo] = [:]
         var videoSuspended = false
@@ -443,23 +451,7 @@ private extension ArtemisFlutterHost {
         init(_ core: ArtemisMacSession) { self.core = core }
     }
 
-    final class Texture: NSObject, FlutterTexture {
-        let buffer: CVPixelBuffer
 
-        init(width: Int, height: Int) throws {
-            let attributes: [CFString: Any] = [kCVPixelBufferIOSurfacePropertiesKey: [:],
-                                              kCVPixelBufferMetalCompatibilityKey: true]
-            var buffer: CVPixelBuffer?
-            let status = CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA,
-                                             attributes as CFDictionary, &buffer)
-            guard status == kCVReturnSuccess, let buffer else {
-                throw ArtemisMacError.status("create pixel buffer", status, "")
-            }
-            self.buffer = buffer
-        }
-
-        func copyPixelBuffer() -> Unmanaged<CVPixelBuffer>? { .passRetained(buffer) }
-    }
 }
 
 @MainActor final class ArtemisFlutterVideo {

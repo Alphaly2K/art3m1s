@@ -25,6 +25,7 @@ class SettingsState {
   final bool mobileTouchpadEnabled;
   final bool crashReportingEnabled;
   final int backend; // 3 = native Metal, 0 = CGL, 1 = GL/ANGLE
+  final bool anime4k;
   final RenderOutputMode renderOutputMode;
   final int customRenderWidth;
   final int customRenderHeight;
@@ -40,6 +41,7 @@ class SettingsState {
     this.mobileTouchpadEnabled = false,
     this.crashReportingEnabled = false,
     this.backend = 0,
+    this.anime4k = false,
     this.renderOutputMode = RenderOutputMode.matchDisplay,
     this.customRenderWidth = 2560,
     this.customRenderHeight = 1440,
@@ -56,6 +58,7 @@ class SettingsState {
     bool? mobileTouchpadEnabled,
     bool? crashReportingEnabled,
     int? backend,
+    bool? anime4k,
     RenderOutputMode? renderOutputMode,
     int? customRenderWidth,
     int? customRenderHeight,
@@ -73,6 +76,7 @@ class SettingsState {
       crashReportingEnabled:
           crashReportingEnabled ?? this.crashReportingEnabled,
       backend: backend ?? this.backend,
+      anime4k: anime4k ?? this.anime4k,
       renderOutputMode: renderOutputMode ?? this.renderOutputMode,
       customRenderWidth: customRenderWidth ?? this.customRenderWidth,
       customRenderHeight: customRenderHeight ?? this.customRenderHeight,
@@ -169,6 +173,7 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
         backend:
             prefs.getInt('gfx_backend') ??
             getDefaultBackend(), // default: ANGLE Vulkan
+        anime4k: prefs.getBool('anime4k') ?? false,
         renderOutputMode:
             RenderOutputMode.values
                 .where(
@@ -271,6 +276,12 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt('gfx_backend', v);
     state = state.copyWith(backend: v);
+  }
+
+  Future<void> setAnime4k(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('anime4k', enabled);
+    state = state.copyWith(anime4k: enabled);
   }
 
   Future<void> setRenderOutputMode(RenderOutputMode value) async {

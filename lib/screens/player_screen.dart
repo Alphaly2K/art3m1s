@@ -174,6 +174,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   static const int _targetFrameUs = 1000000 ~/ 60;
   static const int _maxCatchUpTicks = 8;
 
+  static const _upscalerChannel = MethodChannel('art3m1s/upscaling');
+  int? _anime4kTexture;
+
+  bool get _useAnime4k =>
+      Platform.isMacOS && ref.read(settingsProvider).anime4k;
+
   bool get _reportsEngineWindowState =>
       _bridge is ArtemisV2EngineRuntime ||
       (_bridge is KatzeEngineRuntime && _isDesktopPlatform);
@@ -201,6 +207,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           _setWindowMinimized,
           _setArtemisFullscreen,
         ),
+      );
+    }
+    if (Platform.isMacOS) {
+      ref.listenManual(
+        settingsProvider.select((settings) => settings.anime4k),
+        (_, enabled) {
+          if (!_gameLoopStarted || _closing) return;
+          if (enabled) _sharedTextureRequested = true;
+          _scheduleSharedTextureResize();
+        },
       );
     }
     _gameTicker = createTicker(_onGameTick);
@@ -542,6 +558,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         Platform.isIOS ||
         (Platform.isMacOS &&
             (renderBackend != 0 ||
+                _useAnime4k ||
                 widget.engine == GameEngineKind.siglus ||
                 widget.engine == GameEngineKind.katze))) {
       _sharedTextureRequested = true;
@@ -637,7 +654,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final physicalSize = View.of(context).physicalSize;
     final settings = ref.read(settingsProvider);
     return resolveRenderOutputExtent(
-      mode: _bridge.supportsSpatialUpscaling
+      mode: !_useAnime4k && _bridge.supportsSpatialUpscaling
           ? settings.renderOutputMode
           : RenderOutputMode.original,
       stageWidth: _stageW,
@@ -651,7 +668,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   void _configureRenderOutput(({int width, int height}) extent) {
     final hasLargerTarget = extent.width > _stageW && extent.height > _stageH;
-    if (!_bridge.hasActiveSharedTexture ||
+    if (_useAnime4k ||
+        !_bridge.hasActiveSharedTexture ||
         !hasLargerTarget ||
         !_bridge.supportsSpatialUpscaling) {
       _bridge.setRenderQuality(EngineRenderQuality.native);
@@ -672,6 +690,26 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       '[MetalFX] Host target=${extent.width}x${extent.height} '
       'source=${_stageW}x$_stageH scale=${renderScale.toStringAsFixed(4)}',
     );
+  }
+
+  Future<void> _configureAnime4k() async {
+    if (!Platform.isMacOS) return;
+    final id = _bridge.sharedTextureId;
+    final enabled = _useAnime4k;
+    if (id == null ||
+        (enabled ? _anime4kTexture == id : _anime4kTexture == null)) {
+      return;
+    }
+    try {
+      final active = await _upscalerChannel.invokeMethod<bool>('setAnime4k', {
+        'textureId': id,
+        'enabled': enabled,
+      });
+      _anime4kTexture = enabled && active == true ? id : null;
+    } on Exception catch (error) {
+      _anime4kTexture = null;
+      Log.warn('[Anime4K] 无法启用超分，使用原始输出: $error');
+    }
   }
 
   void _scheduleSharedTextureResize() {
@@ -707,6 +745,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         if (_bridge.hasActiveSharedTexture &&
             _bridge.sharedTextureWidth == extent.width &&
             _bridge.sharedTextureHeight == extent.height) {
+          await _configureAnime4k();
           continue;
         }
         if (_sharedTextureReady && mounted) {
@@ -717,6 +756,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           outputWidth: extent.width,
           outputHeight: extent.height,
         );
+        _anime4kTexture = null;
+        await _configureAnime4k();
         if (_bridge is! AsyncTextureRuntime) _configureRenderOutput(extent);
         // The external texture ID changes on every recreation. Rebuild now;
         // visibility is restored only after Core presents its first new frame.
