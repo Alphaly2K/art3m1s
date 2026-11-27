@@ -85,8 +85,11 @@ class MainFlutterWindow: NSWindow {
       do {
         if try self.sharedTextureHost?.setAnime4k(textureId: textureId, enabled: enabled) == true {
           result(true)
+        } else if let texture = self.artemisV2?.texture(id: textureId) as? Art3m1sSharedTexture {
+          try texture.setAnime4k(enabled)
+          result(true)
         } else {
-          result(try self.artemisV2?.setAnime4k(textureId: textureId, enabled: enabled) ?? false)
+          result(false)
         }
       } catch {
         result(FlutterError(code: "anime4k_failed", message: error.localizedDescription, details: nil))
@@ -127,7 +130,8 @@ class MainFlutterWindow: NSWindow {
         let host = ArtemisFlutterHost(registry: textureRegistrar.textures, corePath: core, metalPath: metal,
           mediaPath: FileManager.default.fileExists(atPath: media) ? media : nil,
           angleDirectory: directory.path,
-          dxvkDirectory: dxvk.flatMap { FileManager.default.fileExists(atPath: $0) ? frameworks?.path : nil })
+          dxvkDirectory: dxvk.flatMap { FileManager.default.fileExists(atPath: $0) ? frameworks?.path : nil },
+          makeTexture: { try Art3m1sSharedTexture(width: $0, height: $1) })
         host.register(messenger: textureRegistrar.messenger)
         artemisV2 = host
       }
@@ -217,8 +221,8 @@ private final class Art3m1sSharedTextureHost: NSObject {
   }
 }
 
-final class Art3m1sSharedTexture: NSObject, FlutterTexture {
-  let pixelBuffer: CVPixelBuffer
+final class Art3m1sSharedTexture: NSObject, ArtemisFlutterTexture {
+  let buffer: CVPixelBuffer
   let ioSurfaceAddress: Int64
   private let upscaleLock = NSLock()
   private var upscaler: Anime4kUpscaler?
@@ -248,7 +252,7 @@ final class Art3m1sSharedTexture: NSObject, FlutterTexture {
         NSLocalizedDescriptionKey: "CVPixelBuffer has no IOSurface"
       ])
     }
-    pixelBuffer = buffer
+    self.buffer = buffer
     let surfacePointer = unsafeBitCast(surface, to: UnsafeMutableRawPointer.self)
     ioSurfaceAddress = Int64(Int(bitPattern: surfacePointer))
     super.init()
@@ -257,7 +261,7 @@ final class Art3m1sSharedTexture: NSObject, FlutterTexture {
   func setAnime4k(_ enabled: Bool) throws {
     try upscaleLock.withLock {
       if enabled, upscaler == nil {
-        upscaler = try Anime4kUpscaler(buffer: pixelBuffer)
+        upscaler = try Anime4kUpscaler(buffer: buffer)
       } else if !enabled {
         upscaler = nil
       }
@@ -274,7 +278,7 @@ final class Art3m1sSharedTexture: NSObject, FlutterTexture {
           self.upscaler = nil
         }
       }
-      return .passRetained(pixelBuffer)
+      return .passRetained(buffer)
     }
   }
 }

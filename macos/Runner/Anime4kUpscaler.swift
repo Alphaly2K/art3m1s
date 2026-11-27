@@ -3,7 +3,7 @@ import Metal
 import Foundation
 
 final class Anime4kUpscaler {
-  private final class Kernels {
+  private final class Kernels: Sendable {
     let device: MTLDevice
     let queue: MTLCommandQueue
     let pipelines: [MTLComputePipelineState]
