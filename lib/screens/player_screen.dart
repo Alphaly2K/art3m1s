@@ -20,6 +20,9 @@ import '../controllers/two_finger_gesture.dart';
 import '../controllers/wheel_input.dart';
 import '../engine/backends/artemis_v2_engine_runtime.dart';
 import '../engine/backends/katze_engine_runtime.dart';
+import '../engine/backends/rfvp_engine_runtime.dart';
+import '../engine/backends/sena_engine_runtime.dart';
+import '../engine/backends/siglus_engine_runtime.dart';
 import '../engine/engine_runtime.dart';
 import '../engine/engine_runtime_factory.dart';
 import '../models/game_engine.dart';
@@ -674,13 +677,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   ({int width, int height}) _desiredSharedTextureExtent() {
     final mode = ref.read(settingsProvider).renderOutputMode;
-    if (!_bridge.supportsSpatialUpscaling) {
+    final denseText =
+        _bridge is ArtemisV2EngineRuntime ||
+        _bridge is RfvpEngineRuntime ||
+        _bridge is SiglusEngineRuntime;
+    if (Platform.isMacOS ? !denseText : !_bridge.supportsSpatialUpscaling) {
       return _renderOutputExtent(RenderOutputMode.original);
     }
     if (!Platform.isMacOS) return _renderOutputExtent(mode);
-    if (_bridge is! ArtemisV2EngineRuntime) {
-      return _renderOutputExtent(RenderOutputMode.original);
-    }
     final target = _renderOutputExtent(mode);
     final fit = math.min(target.width / _stageW, target.height / _stageH);
     // Use some of the output pixel budget for native text and leave the
@@ -909,6 +913,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _frameInFlight = true;
     final deltaMs = _nextFrameDeltaMs();
     _trackFps(nowUs);
+    if (Platform.isMacOS && runtime is SenaEngineRuntime) {
+      final output = _renderOutputExtent(
+        ref.read(settingsProvider).renderOutputMode,
+      );
+      runtime.preferDenseText =
+          output.width > _stageW && output.height > _stageH;
+    }
     _showPixels(_bridge.advanceAndRender(deltaMs.clamp(0, 100)));
   }
 
@@ -1033,8 +1044,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       _frameInFlight = false;
       return;
     }
-    final w = _stageW;
-    final h = _stageH;
+    final runtime = _bridge;
+    final density = runtime is SenaEngineRuntime ? runtime.frameDensity : 1;
+    final w = _stageW * density;
+    final h = _stageH * density;
     try {
       ui.decodeImageFromPixels(pixels, w, h, ui.PixelFormat.rgba8888, (image) {
         try {

@@ -42,13 +42,13 @@ Future<void> main() async {
     if (!runtime.advanceWithoutRender(16)) {
       throw StateError('RFVP step failed.');
     }
-    await _checkTexture(runtime);
+    await _checkTexture(runtime, density: 2);
     await runtime.setSessionState(EngineSessionState.suspended);
     if (runtime.hasActiveSharedTexture) {
       throw StateError('Suspending RFVP did not release the surface.');
     }
     await runtime.setSessionState(EngineSessionState.active);
-    await _checkTexture(runtime);
+    await _checkTexture(runtime, density: 1);
     stdout.writeln('RFVP v$version Flutter texture and resume passed');
   } catch (error, stack) {
     stderr.writeln('$error\n$stack');
@@ -61,8 +61,14 @@ Future<void> main() async {
   exit(exitCode);
 }
 
-Future<void> _checkTexture(RfvpEngineRuntime runtime) async {
-  final texture = await runtime.enableSharedTexture();
+Future<void> _checkTexture(
+  RfvpEngineRuntime runtime, {
+  required int density,
+}) async {
+  final texture = await runtime.enableSharedTexture(
+    outputWidth: runtime.stageWidth * density,
+    outputHeight: runtime.stageHeight * density,
+  );
   if (texture == null) {
     throw StateError('RFVP could not bind a Flutter texture.');
   }

@@ -61,6 +61,8 @@ final class _Api extends Struct {
   external Pointer<NativeFunction<Size Function(Pointer<Uint8>, Size)>>
   lastError;
   external Pointer<NativeFunction<Int32 Function(Uint64, Uint32)>> deviceAudio;
+  external Pointer<NativeFunction<Int32 Function(Uint64, Pointer<Uint8>, Size)>>
+  rgba2x;
 }
 
 class SenaEngineRuntime extends UnsupportedEngineRuntime {
@@ -73,6 +75,8 @@ class SenaEngineRuntime extends UnsupportedEngineRuntime {
   int _width = 1280;
   int _height = 720;
   bool _ended = false;
+  bool preferDenseText = false;
+  int frameDensity = 1;
   InputGatePolicy _gate = InputGatePolicy.full;
   EngineSessionState _state = EngineSessionState.active;
   final _buttons = <int>{};
@@ -117,7 +121,7 @@ class SenaEngineRuntime extends UnsupportedEngineRuntime {
           )();
       if (api != nullptr &&
           api.ref.version == 1 &&
-          api.ref.size >= sizeOf<_Api>()) {
+          api.ref.size >= sizeOf<_Api>() - sizeOf<IntPtr>()) {
         _api = api;
       }
     } catch (error) {
@@ -337,14 +341,21 @@ class SenaEngineRuntime extends UnsupportedEngineRuntime {
   Uint8List? advanceAndRender(int deltaMs) {
     if (!_advance(deltaMs)) return null;
     return using((arena) {
-      final size = _width * _height * 4;
+      final useDense =
+          preferDenseText &&
+          _width <= 2048 &&
+          _height <= 2048 &&
+          _api.ref.size >= sizeOf<_Api>() &&
+          _api.ref.rgba2x != nullptr;
+      frameDensity = useDense ? 2 : 1;
+      final size = _width * _height * 4 * frameDensity * frameDensity;
       final buffer = arena<Uint8>(size);
-      final status =
-          _api.ref.rgba.asFunction<int Function(int, Pointer<Uint8>, int)>()(
-            _session,
-            buffer,
-            size,
-          );
+      final read = useDense ? _api.ref.rgba2x : _api.ref.rgba;
+      final status = read.asFunction<int Function(int, Pointer<Uint8>, int)>()(
+        _session,
+        buffer,
+        size,
+      );
       return status == 0 ? Uint8List.fromList(buffer.asTypedList(size)) : null;
     });
   }
