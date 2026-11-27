@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -152,27 +153,86 @@ class GameImporter {
   }
 
   static bool _hasSenaStartup(List<FileSystemEntity> entries) {
-    final files = {
-      for (final entry in entries.whereType<File>())
-        _basename(entry.path).toLowerCase(),
-    };
-    if (files.contains('data.pac') &&
-        (files.contains('script.src') || files.contains('pal.dll'))) {
-      return true;
-    }
-    if (files.contains('script.src') && files.contains('archive.dat')) {
-      return true;
-    }
-    for (final data in entries.whereType<Directory>()) {
-      if (_basename(data.path).toLowerCase() != 'data') continue;
-      final loose = {
-        for (final entry in data.listSync(followLinks: false).whereType<File>())
-          _basename(entry.path).toLowerCase(),
-      };
-      if (loose.contains('archive.dat') &&
-          (loose.contains('script.src') || files.contains('script.src'))) {
-        return true;
+    final rootFiles = entries.whereType<File>().toList();
+    final files = rootFiles
+        .map((file) => _basename(file.path).toLowerCase())
+        .toSet();
+    final data = entries
+        .whereType<Directory>()
+        .where((entry) => _basename(entry.path).toLowerCase() == 'data')
+        .firstOrNull;
+    var dataFiles = const <File>[];
+    if (data != null) {
+      try {
+        dataFiles = data
+            .listSync(followLinks: false)
+            .whereType<File>()
+            .toList();
+      } on FileSystemException {
+        // Some imports only grant access to files at the project root.
       }
+    }
+    final loose = dataFiles
+        .map((file) => _basename(file.path).toLowerCase())
+        .toSet();
+    final hasLooseScript =
+        files.contains('script.src') || loose.contains('script.src');
+    if (hasLooseScript &&
+        (files.contains('archive.dat') || loose.contains('archive.dat'))) {
+      return true;
+    }
+    if (files.contains('data.pac') &&
+        (hasLooseScript || files.contains('pal.dll'))) {
+      return true;
+    }
+    return [...rootFiles, ...dataFiles].any(
+      (file) =>
+          file.path.toLowerCase().endsWith('.pac') && _hasSenaPacScript(file),
+    );
+  }
+
+  // PAL indexes its 40-byte records by the first byte of the asset name.
+  static bool _hasSenaPacScript(File archive) {
+    const script = 'SCRIPT.SRC';
+    const bucket = 0x0c + 0x53 * 8;
+    const records = 0x0c + 255 * 8;
+    const stride = 40;
+    try {
+      final file = archive.openSync();
+      try {
+        final length = file.lengthSync();
+        if (length < records) return false;
+        file.setPositionSync(bucket);
+        final bytes = file.readSync(8);
+        if (bytes.length != 8) return false;
+        final index = ByteData.sublistView(bytes);
+        final first = records + index.getUint32(0, Endian.little) * stride;
+        final count = index.getUint32(4, Endian.little);
+        if (count == 0 || first + count * stride > length) return false;
+        for (var entry = 0; entry < count; entry++) {
+          file.setPositionSync(first + entry * stride);
+          final record = file.readSync(stride);
+          if (record.length != stride) return false;
+          if (String.fromCharCodes(record, 0, script.length) != script ||
+              record.sublist(script.length, 32).any((byte) => byte != 0)) {
+            continue;
+          }
+          final data = ByteData.sublistView(record);
+          final size = data.getUint32(32, Endian.little);
+          final offset = data.getUint32(36, Endian.little);
+          if (size < 4 ||
+              offset < first + count * stride ||
+              offset + size > length) {
+            return false;
+          }
+          file.setPositionSync(offset);
+          return String.fromCharCodes(file.readSync(4)) == 'Sv20';
+        }
+      } finally {
+        file.closeSync();
+      }
+    } on FileSystemException {
+      return false;
     }
     return false;
   }
@@ -266,8 +326,7 @@ class GameImporter {
     return (projects: projects, pfsArchives: pfsArchives);
   }
 
-  /// 识别已解包目录的引擎。为保持旧资料库行为，优先级固定为
-  /// Artemis system.ini > RFVP HCB > Siglus Scene.pck/Gameexe > KRKR XP3/TJS。
+  /// 识别已解包目录的引擎。Softpal 的启动标记优先于通用的 system.ini。
   static GameEngineKind detectDirectoryEngine(String directoryPath) {
     final directory = Directory(directoryPath);
     if (!directory.existsSync()) return GameEngineKind.art3m1s;

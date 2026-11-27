@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:art3m1s/models/game_engine.dart';
 import 'package:art3m1s/services/game_importer.dart';
@@ -130,6 +131,47 @@ void main() {
         GameImporter.detectDirectoryEngine(root.path),
         GameEngineKind.sena,
       );
+    },
+  );
+
+  test(
+    'a Softpal script inside a PAC identifies a project with system.ini',
+    () {
+      final parent = Directory.systemTemp.createTempSync('art3m1s_softpal_');
+      addTearDown(() => parent.deleteSync(recursive: true));
+      final root = Directory('${parent.path}${Platform.pathSeparator}game')
+        ..createSync();
+      File.fromUri(root.uri.resolve('System.ini')).writeAsStringSync('[boot]');
+      final pack = File.fromUri(root.uri.resolve('Data.PAC'));
+      const bucket = 0x0c + 0x53 * 8;
+      const record = 0x0c + 255 * 8;
+      const payload = record + 40;
+      final bytes = Uint8List(payload + 4);
+      final index = ByteData.sublistView(bytes);
+      index.setUint32(bucket + 4, 1, Endian.little);
+      bytes.setAll(record, 'SCRIPT.SRC'.codeUnits);
+      index.setUint32(record + 32, 4, Endian.little);
+      index.setUint32(record + 36, payload, Endian.little);
+      pack.writeAsBytesSync(bytes);
+      expect(
+        GameImporter.detectDirectoryEngine(root.path),
+        GameEngineKind.art3m1s,
+      );
+
+      bytes.setAll(payload, 'Sv20'.codeUnits);
+      pack.writeAsBytesSync(bytes);
+      expect(GameImporter.probeGameFolder(parent.path).projects, [root.path]);
+      expect(
+        GameImporter.resolveProjectEngine(
+          root.path,
+          isArchive: false,
+          declaredEngine: GameEngineKind.art3m1s,
+        ),
+        GameEngineKind.sena,
+      );
+
+      File.fromUri(root.uri.resolve('System.ini')).deleteSync();
+      expect(GameImporter.probeGameFolder(parent.path).projects, [root.path]);
     },
   );
 
