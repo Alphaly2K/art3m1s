@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  test('spatial upscaling settings require Apple native Metal', () {
+  test('macOS shared textures and iOS Metal expose spatial upscaling', () {
     expect(
       supportsSpatialUpscalingSettingsFor(
         backend: 3,
@@ -28,7 +28,7 @@ void main() {
         isMacOS: true,
         isIOS: false,
       ),
-      isFalse,
+      isTrue,
     );
     expect(
       supportsSpatialUpscalingSettingsFor(

@@ -131,15 +131,33 @@ kernel void anime4k_conv_3(
     target.write(result, gid);
 }
 
+static float residual_at(texture2d<float, access::read> residuals, uint2 pixel) {
+    return residuals.read(pixel / 2)[(pixel.y & 1u) * 2u + (pixel.x & 1u)];
+}
+
 kernel void anime4k_shuffle(
     texture2d<float, access::sample> source [[texture(0)]],
     texture2d<float, access::read> residuals [[texture(1)]],
     texture2d<float, access::write> target [[texture(2)]],
     uint2 gid [[thread_position_in_grid]]) {
-    if (gid.x >= target.get_width() || gid.y >= target.get_height()) return;
+    uint2 size(target.get_width(), target.get_height());
+    if (any(gid >= size)) return;
     constexpr sampler linearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
-    float2 uv = (float2(gid) + 0.5f) / float2(target.get_width(), target.get_height());
+    float2 uv = (float2(gid) + 0.5f) / float2(size);
     float4 base = source.sample(linearSampler, uv);
-    float residual = residuals.read(gid / 2)[(gid.y & 1u) * 2u + (gid.x & 1u)];
+    uint2 nativeSize = uint2(residuals.get_width(), residuals.get_height()) * 2;
+    float residual;
+    if (all(size == nativeSize)) {
+        residual = residual_at(residuals, gid);
+    } else {
+        // Interpolate the 2× residual grid at the intermediate output size.
+        float2 position = clamp(uv * float2(nativeSize) - 0.5f, 0.0f, float2(nativeSize - 1u));
+        uint2 lower = uint2(position);
+        uint2 upper = min(lower + 1u, nativeSize - 1u);
+        float2 weight = fract(position);
+        float top = mix(residual_at(residuals, lower), residual_at(residuals, uint2(upper.x, lower.y)), weight.x);
+        float bottom = mix(residual_at(residuals, uint2(lower.x, upper.y)), residual_at(residuals, upper), weight.x);
+        residual = mix(top, bottom, weight.y);
+    }
     target.write(float4(base.rgb + residual, base.a), gid);
 }

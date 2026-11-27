@@ -257,16 +257,15 @@ class _MacosSettingsPage extends ConsumerWidget {
                       ),
                       _SettingRow(
                         label: 'Anime4K',
-                        caption: '对共享纹理执行 2× 超分',
+                        caption: '重建画面细节，可与 MetalFX 同时使用',
                         control: MacosSwitch(
                           value: settings.anime4k,
                           onChanged: notifier.setAnime4k,
                         ),
                       ),
-                      if (!settings.anime4k &&
-                          supportsSpatialUpscalingSettings(settings.backend))
+                      if (supportsSpatialUpscalingSettings(settings.backend))
                         _SettingRow(
-                          label: '超分输出',
+                          label: 'MetalFX 输出',
                           caption: renderOutputDescription(
                             settings.renderOutputMode,
                             customWidth: settings.customRenderWidth,
@@ -286,8 +285,7 @@ class _MacosSettingsPage extends ConsumerWidget {
                             },
                           ),
                         ),
-                      if (!settings.anime4k &&
-                          supportsSpatialUpscalingSettings(settings.backend) &&
+                      if (supportsSpatialUpscalingSettings(settings.backend) &&
                           settings.renderOutputMode == RenderOutputMode.custom)
                         _SettingRow(
                           label: '自定义分辨率',

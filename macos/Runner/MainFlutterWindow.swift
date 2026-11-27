@@ -70,29 +70,31 @@ class MainFlutterWindow: NSWindow {
     super.toggleFullScreen(nil)
   }
 
-  private func registerUpscaling(messenger: FlutterBinaryMessenger) {
+  private func registerUpscaling(messenger: FlutterBinaryMessenger, registry: FlutterTextureRegistry) {
     let channel = FlutterMethodChannel(name: "art3m1s/upscaling", binaryMessenger: messenger)
-    channel.setMethodCallHandler { [weak self] call, result in
-      guard call.method == "setAnime4k" else {
+    channel.setMethodCallHandler { [weak self, weak registry] call, result in
+      guard call.method == "configure" else {
         result(FlutterMethodNotImplemented)
         return
       }
       guard let self, let args = call.arguments as? [String: Any],
-            let textureId = args["textureId"] as? Int64, let enabled = args["enabled"] as? Bool else {
+            let textureId = args["textureId"] as? Int64, let anime4k = args["anime4k"] as? Bool,
+            let width = args["width"] as? Int, let height = args["height"] as? Int else {
         result(FlutterError(code: "invalid_upscaling_request", message: nil, details: nil))
         return
       }
+      let texture = self.sharedTextureHost?.texture(id: textureId) ??
+        self.artemisV2?.texture(id: textureId) as? Art3m1sSharedTexture
+      guard let texture else {
+        result(false)
+        return
+      }
       do {
-        if try self.sharedTextureHost?.setAnime4k(textureId: textureId, enabled: enabled) == true {
-          result(true)
-        } else if let texture = self.artemisV2?.texture(id: textureId) as? Art3m1sSharedTexture {
-          try texture.setAnime4k(enabled)
-          result(true)
-        } else {
-          result(false)
-        }
+        try texture.configureUpscaling(anime4k: anime4k, width: width, height: height)
+        registry?.textureFrameAvailable(textureId)
+        result(true)
       } catch {
-        result(FlutterError(code: "anime4k_failed", message: error.localizedDescription, details: nil))
+        result(FlutterError(code: "upscaling_failed", message: error.localizedDescription, details: nil))
       }
     }
   }
@@ -118,7 +120,7 @@ class MainFlutterWindow: NSWindow {
     )
     registerDesktopWindow(messenger: textureRegistrar.messenger)
     KrkrProjectFiles.register(messenger: textureRegistrar.messenger)
-    registerUpscaling(messenger: textureRegistrar.messenger)
+    registerUpscaling(messenger: textureRegistrar.messenger, registry: textureRegistrar.textures)
     sharedTextureHost = Art3m1sSharedTextureHost(registrar: textureRegistrar)
     if let directory = Bundle.main.executableURL?.deletingLastPathComponent() {
       let core = directory.appendingPathComponent("libart3m1s_artemis_core.dylib").path
@@ -206,10 +208,8 @@ private final class Art3m1sSharedTextureHost: NSObject {
     return ["textureId": textureId, "kind": 2, "handle": texture.ioSurfaceAddress]
   }
 
-  func setAnime4k(textureId: Int64, enabled: Bool) throws -> Bool {
-    guard self.textureId == textureId, let texture else { return false }
-    try texture.setAnime4k(enabled)
-    return true
+  func texture(id: Int64) -> Art3m1sSharedTexture? {
+    textureId == id ? texture : nil
   }
 
   private func releaseTexture() {
@@ -225,7 +225,7 @@ final class Art3m1sSharedTexture: NSObject, ArtemisFlutterTexture {
   let buffer: CVPixelBuffer
   let ioSurfaceAddress: Int64
   private let upscaleLock = NSLock()
-  private var upscaler: Anime4kUpscaler?
+  private var upscaler: GameTextureUpscaler?
 
   init(width: Int, height: Int) throws {
     let attributes: [CFString: Any] = [
@@ -258,13 +258,17 @@ final class Art3m1sSharedTexture: NSObject, ArtemisFlutterTexture {
     super.init()
   }
 
-  func setAnime4k(_ enabled: Bool) throws {
-    try upscaleLock.withLock {
-      if enabled, upscaler == nil {
-        upscaler = try Anime4kUpscaler(buffer: buffer)
-      } else if !enabled {
-        upscaler = nil
+  func configureUpscaling(anime4k: Bool, width: Int, height: Int) throws {
+    do {
+      let replacement = try GameTextureUpscaler(buffer: buffer, anime4k: anime4k, target: (width, height))
+      upscaleLock.withLock { upscaler = replacement }
+      if let replacement {
+        let size = replacement.outputSize
+        NSLog("[Upscaling] Anime4K=\(anime4k) MetalFX=\(replacement.usesMetalFX) output=\(size.width)x\(size.height)")
       }
+    } catch {
+      upscaleLock.withLock { upscaler = nil }
+      throw error
     }
   }
 
@@ -273,8 +277,10 @@ final class Art3m1sSharedTexture: NSObject, ArtemisFlutterTexture {
       if let upscaler {
         do {
           return .passRetained(try upscaler.upscale())
+        } catch GameTextureUpscaler.Failure.poolBusy {
+          return .passRetained(buffer)
         } catch {
-          NSLog("[Anime4K] Output unavailable: \(error)")
+          NSLog("[Upscaling] Output unavailable: \(error)")
           self.upscaler = nil
         }
       }
