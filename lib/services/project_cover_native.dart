@@ -41,9 +41,9 @@ List<ProjectCoverImage>? _katzeImages(String path, String displayName) {
       >('katze_game_cover_list_v1');
   final images = <ProjectCoverImage>[];
   final callback = NativeCallable<_CoverEntry>.isolateLocal((
-    index,
-    name,
-    length,
+    int index,
+    Pointer<Uint8> name,
+    int length,
   ) {
     final text = ProjectVfs.normalizeRelativePath(
       utf8.decode(name.asTypedList(length), allowMalformed: true),
@@ -122,9 +122,9 @@ CoverImageData? _decodePalDelta(ProjectCoverImage image, Uint8List bytes) {
   final seen = <String>{};
   var remainingBytes = 2 * _maxImageBytes - bytes.length;
   final resolve = NativeCallable<_CoverResolve>.isolateLocal((
-    name,
-    size,
-    output,
+    Pointer<Uint8> name,
+    int size,
+    Pointer<Pointer<Uint8>> output,
   ) {
     final resource = utf8.decode(name.asTypedList(size), allowMalformed: true);
     if (!seen.add(resource.toLowerCase())) return 0;
@@ -156,10 +156,10 @@ CoverImageData? _collectNative(
 ) {
   CoverImageData? output;
   final callback = NativeCallable<_CoverSink>.isolateLocal((
-    data,
-    count,
-    width,
-    height,
+    Pointer<Uint8> data,
+    int count,
+    int width,
+    int height,
   ) {
     if (count <= 0 || count > 64 * 1024 * 1024 || data == nullptr) return;
     if ((width != 0 || height != 0) && width * height * 4 != count) return;

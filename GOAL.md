@@ -96,4 +96,4 @@ Flutter 从游戏目录识别 Sena。`system.ini` 与 PAC 同时出现时识别�
 
 普通模式和大屏幕模式共用游戏封面选择器。后台建立图片索引，列表按资源名或数据包名过滤并按需解码。保存资料库时写入应用封面目录。批量导入的条目可以在编辑时选择封面。
 
-PFS、PAC、普通 XP3、RFVP BIN、CatSystem2 INT 和 Siglus 的散装 G00 通过合成输入检查。Flutter 测试覆盖查找、选择和手柄返回。跨平台安装包及不同发行版的私有资源格式仍待核实。
+PFS、PAC、普通 XP3、RFVP BIN、CatSystem2 INT 和 Siglus 的散装 G00 通过合成输入检查。Flutter 测试覆盖查找、选择和手柄返回。封面解码的 macOS 集成测试覆盖 XP3 内的 TLG、跨 PAC 查找底图的 PGD3，以及保存后的 PNG 像素。跨平台安装包及不同发行版的私有资源格式仍待核实。

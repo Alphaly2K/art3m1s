@@ -9,6 +9,8 @@
 
 - Sena 鼠标输入使用合成脚本验证。将 `ART3M1S_CORE_LIBRARY` 指向启用了 `sena-engine` 的动态库，再运行 `flutter test tool/integration_tests/sena_input_test.dart`。
 
+- 封面解码使用合成 XP3 和 PAC。将 `ART3M1S_CORE_LIBRARY` 指向启用了 `sena-engine` 的动态库，运行 `flutter test tool/integration_tests/cover_decode_test.dart`。测试核对预览后保存的 PNG 像素。
+
 SwiftUI 目录服务的合成输入验证可在安装 Xcode 命令行工具的 macOS 上运行 `bash tool/native_host_tests/run.sh`，无需游戏、core library 或模拟器。它覆盖导入冲突、重复扫描保留配置、旧数据恢复、路径边界和翻译关闭行为；归档读取使用拒绝加载的测试替身。
 
 ## RFVP 播放器版本
