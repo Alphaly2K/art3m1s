@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'input_gate.dart';
 
 /// 「机种上报」可选项：键为上报串（空串 = 跟随平台），值为显示名。
@@ -15,6 +17,7 @@ const Map<String, String> reportedOsOptions = {
 class GameEditData {
   final String name;
   final String? coverPath;
+  final Uint8List? coverImage;
   final bool translationEnabled;
   final String translationPatchPath;
   final bool environmentPatchEnabled;
@@ -35,6 +38,7 @@ class GameEditData {
   const GameEditData({
     required this.name,
     this.coverPath,
+    this.coverImage,
     required this.translationEnabled,
     required this.translationPatchPath,
     required this.environmentPatchEnabled,

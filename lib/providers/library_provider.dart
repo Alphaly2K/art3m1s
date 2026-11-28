@@ -66,6 +66,7 @@ class LibraryNotifier extends StateNotifier<List<GameEntry>> {
     String path, {
     String? displayName,
     String? coverPath,
+    bool clearCover = false,
     bool? translationEnabled,
     String? translationPatchPath,
     bool? environmentPatchEnabled,
@@ -84,6 +85,7 @@ class LibraryNotifier extends StateNotifier<List<GameEntry>> {
     final updated = lib[i].copyWith(
       displayName: displayName,
       coverPath: coverPath,
+      clearCover: clearCover,
       translationEnabled: translationEnabled,
       translationPatchPath: translationPatchPath,
       environmentPatchEnabled: environmentPatchEnabled,

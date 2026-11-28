@@ -22,6 +22,7 @@ import '../services/app_data_paths.dart';
 import '../services/game_importer.dart';
 import '../services/logger.dart';
 import '../services/game_manifest.dart';
+import '../services/project_cover_images.dart';
 import '../services/vndb_service.dart';
 import '../widgets/ps5_file_picker.dart';
 
@@ -214,7 +215,6 @@ class LibraryActions {
       game.name,
       game.path,
       source,
-      gameId,
       manifest,
       engine,
     );
@@ -236,7 +236,6 @@ class LibraryActions {
             engine: engine,
             addedAt: DateTime.now(),
             displayName: metadata.name == game.name ? null : metadata.name,
-            coverPath: metadata.coverPath,
             translationEnabled: manifest?.translationEnabled ?? false,
             translationPatchPath: manifest?.translationPatchPath ?? '',
             environmentPatchEnabled: manifest?.environmentPatchEnabled ?? false,
@@ -272,7 +271,6 @@ class LibraryActions {
       defaultName,
       path,
       source,
-      gameId,
       manifest,
       engine,
     );
@@ -283,7 +281,7 @@ class LibraryActions {
       title: '添加项目',
       engine: engine,
       initialName: metadata.name,
-      initialCoverPath: metadata.coverPath,
+      coverSource: ProjectCoverImages(path, engine),
       initialTranslationEnabled: manifest?.translationEnabled ?? false,
       initialTranslationPatchPath: manifest?.translationPatchPath ?? '',
       initialEnvironmentPatchEnabled:
@@ -298,7 +296,13 @@ class LibraryActions {
         ? await _chooseKrkrEntryXp3(path, manifest?.krkrEntryXp3 ?? '')
         : '';
     if (krkrEntryXp3 == null || !context.mounted) return false;
-    final coverPath = await AppDataPaths.importCover(result.coverPath, gameId);
+    final String? coverPath;
+    try {
+      coverPath = await _saveCover(result, gameId);
+    } on FileSystemException {
+      if (context.mounted) notify(context, '无法保存封面');
+      return false;
+    }
     if (!context.mounted) return false;
 
     await ref
@@ -336,7 +340,6 @@ class LibraryActions {
     String defaultName,
     String path,
     GameSource source,
-    String gameId,
     GameManifest? manifest,
     GameEngineKind engine,
   ) async {
@@ -364,20 +367,17 @@ class LibraryActions {
       info = await VndbService.lookupGame(rawTitle);
       if (!context.mounted) return null;
     }
-    if (info == null) {
-      return _ResolvedGameMetadata(
-        manifest?.name ?? defaultName,
-        null,
-        manifest?.vndbId,
-      );
-    }
+    return _ResolvedGameMetadata(
+      info?.title ?? manifest?.name ?? defaultName,
+      manifest?.vndbId,
+    );
+  }
 
-    String? coverPath;
-    if (info.imageUrl case final imageUrl?) {
-      coverPath = await VndbService.downloadCover(imageUrl, gameId);
-      if (!context.mounted) return null;
-    }
-    return _ResolvedGameMetadata(info.title, coverPath, manifest?.vndbId);
+  Future<String?> _saveCover(GameEditData data, String gameId) {
+    final image = data.coverImage;
+    return image == null
+        ? AppDataPaths.importCover(data.coverPath, gameId)
+        : AppDataPaths.saveCoverImage(image, gameId);
   }
 
   GameEngineKind _resolveProjectEngine(
@@ -443,6 +443,7 @@ class LibraryActions {
       context,
       title: '编辑项目',
       engine: configured.engine,
+      coverSource: ProjectCoverImages(configured.path, configured.engine),
       initialName: configured.displayNameOrName,
       initialCoverPath: configured.coverPath,
       initialTranslationEnabled: configured.translationEnabled,
@@ -463,10 +464,13 @@ class LibraryActions {
           )
         : configured.krkrEntryXp3;
     if (krkrEntryXp3 == null || !context.mounted) return;
-    final coverPath = await AppDataPaths.importCover(
-      result.coverPath,
-      entry.id,
-    );
+    final String? coverPath;
+    try {
+      coverPath = await _saveCover(result, entry.id);
+    } on FileSystemException {
+      if (context.mounted) notify(context, '无法保存封面');
+      return;
+    }
     if (!context.mounted) return;
 
     await ref
@@ -475,6 +479,7 @@ class LibraryActions {
           entry.path,
           displayName: result.name.isNotEmpty ? result.name : null,
           coverPath: coverPath,
+          clearCover: coverPath == null,
           translationEnabled: result.translationEnabled,
           translationPatchPath: result.translationPatchPath,
           environmentPatchEnabled: result.environmentPatchEnabled,
@@ -643,10 +648,9 @@ class LibraryActions {
 }
 
 class _ResolvedGameMetadata {
-  const _ResolvedGameMetadata(this.name, this.coverPath, [this.vndbId]);
+  const _ResolvedGameMetadata(this.name, this.vndbId);
 
   final String name;
-  final String? coverPath;
   final String? vndbId;
 }
 

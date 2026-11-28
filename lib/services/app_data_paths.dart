@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// 统一管理应用产生的数据目录。
@@ -48,12 +49,15 @@ class AppDataPaths {
   ) async {
     final fonts = await fontsDirectory();
     final dot = sourceName.lastIndexOf('.');
-    final extension = dot < 0 ? '.ttf' : sourceName.substring(dot).toLowerCase();
+    final extension = dot < 0
+        ? '.ttf'
+        : sourceName.substring(dot).toLowerCase();
     final destination = File(
       '${fonts.path}${Platform.pathSeparator}override-font$extension',
     );
     await for (final entity in fonts.list(followLinks: false)) {
-      if (entity is File && _basename(entity.path).startsWith('override-font')) {
+      if (entity is File &&
+          _basename(entity.path).startsWith('override-font')) {
         try {
           await entity.delete();
         } catch (_) {}
@@ -61,6 +65,29 @@ class AppDataPaths {
     }
     await destination.writeAsBytes(bytes, flush: true);
     return destination.path;
+  }
+
+  static Future<String> saveCoverImage(Uint8List image, String gameId) async {
+    final covers = await coversDirectory();
+    final safeId = _safeFileName(gameId);
+    final revision = sha256.convert(image).toString();
+    final destination = File(
+      '${covers.path}${Platform.pathSeparator}$safeId-$revision.png',
+    );
+    if (await destination.exists()) return destination.path;
+    final staging = await covers.createTemp('.cover-');
+    try {
+      final output = File('${staging.path}${Platform.pathSeparator}image.png');
+      await output.writeAsBytes(image, flush: true);
+      try {
+        await output.rename(destination.path);
+      } on FileSystemException {
+        if (!await destination.exists()) rethrow;
+      }
+      return destination.path;
+    } finally {
+      await staging.delete(recursive: true);
+    }
   }
 
   /// 把用户选择的封面复制进统一目录；复制失败时保留原路径。
@@ -75,6 +102,14 @@ class AppDataPaths {
     );
 
     if (_samePath(source.path, destination.path)) return destination.path;
+    if (_samePath(source.parent.path, covers.path) &&
+        RegExp(
+          '^${RegExp.escape(safeId)}-[a-f0-9]{64}\\.png'
+          r'$',
+        ).hasMatch(_basename(source.path)) &&
+        await source.exists()) {
+      return source.path;
+    }
     if (!await source.exists()) {
       return await _findManagedCover(covers, safeId) ?? sourcePath;
     }

@@ -91,3 +91,9 @@
 ## Sena / Softpal 接入
 
 Flutter 从游戏目录识别 Sena。`system.ini` 与 PAC 同时出现时识别为 Sena，目录有 PFS 时优先选 Artemis。没有外露 `system.ini` 的 Sena 目录仍可通过启动脚本识别。Host 管理资源查找、存档、鼠标输入和呈现。使用包含 `sena-engine` 的 Core，或用 Flutter 构建脚本的 `--sena` 选项编译。macOS 已验证游戏帧经 Metal 绘制到共享纹理，以及暂停、释放和恢复呈现。原生 SwiftUI iOS 播放器尚未接入 Sena。
+
+## 游戏资源封面
+
+普通模式和大屏幕模式共用游戏封面选择器。后台建立图片索引，列表按资源名或数据包名过滤并按需解码。保存资料库时写入应用封面目录。批量导入的条目可以在编辑时选择封面。
+
+PFS、PAC、普通 XP3、RFVP BIN、CatSystem2 INT 和 Siglus 的散装 G00 通过合成输入检查。Flutter 测试覆盖查找、选择和手柄返回。跨平台安装包及不同发行版的私有资源格式仍待核实。

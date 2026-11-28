@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:fluent_ui/fluent_ui.dart' as fluent;
@@ -12,8 +13,10 @@ import '../models/game_edit_data.dart';
 import '../models/input_gate.dart';
 import '../models/render_backend.dart';
 import '../screens/translation_font_picker.dart';
+import '../services/project_cover_images.dart';
 import '../widgets/inset_scrollbar.dart';
 import 'miuix_chrome.dart';
+import 'project_cover_picker.dart';
 import 'ps5_chrome.dart';
 import 'ps5_game_edit_dialog.dart';
 
@@ -140,15 +143,6 @@ Future<bool> showAdaptiveConfirm(
   return result ?? false;
 }
 
-Future<String?> _pickCoverFile() async {
-  const typeGroup = XTypeGroup(
-    label: '图片',
-    extensions: ['png', 'jpg', 'jpeg', 'bmp'],
-  );
-  final file = await openFile(acceptedTypeGroups: [typeGroup]);
-  return file?.path;
-}
-
 Future<String?> _pickTranslationPatchFile() async {
   const typeGroup = XTypeGroup(
     label: '翻译对照文件',
@@ -164,6 +158,7 @@ Future<GameEditData?> showGameEditDialog(
   required String title,
   required String initialName,
   required GameEngineKind engine,
+  required ProjectCoverImages coverSource,
   String? initialCoverPath,
   bool initialTranslationEnabled = false,
   String initialTranslationPatchPath = '',
@@ -180,6 +175,7 @@ Future<GameEditData?> showGameEditDialog(
       title: title,
       initialName: initialName,
       engine: engine,
+      coverSource: coverSource,
       initialCoverPath: initialCoverPath,
       initialTranslationEnabled: initialTranslationEnabled,
       initialTranslationPatchPath: initialTranslationPatchPath,
@@ -214,6 +210,7 @@ Future<GameEditData?> showGameEditDialog(
                   title: title,
                   initialName: initialName,
                   engine: engine,
+                  coverSource: coverSource,
                   initialCover: initialCoverPath,
                   initialTranslationEnabled: initialTranslationEnabled,
                   initialTranslationPatchPath: initialTranslationPatchPath,
@@ -239,6 +236,7 @@ Future<GameEditData?> showGameEditDialog(
         title: title,
         initialName: initialName,
         engine: engine,
+        coverSource: coverSource,
         initialCover: initialCoverPath,
         initialTranslationEnabled: initialTranslationEnabled,
         initialTranslationPatchPath: initialTranslationPatchPath,
@@ -257,6 +255,7 @@ Future<GameEditData?> showGameEditDialog(
       title: title,
       initialName: initialName,
       engine: engine,
+      coverSource: coverSource,
       initialCoverPath: initialCoverPath,
       initialTranslationEnabled: initialTranslationEnabled,
       initialTranslationPatchPath: initialTranslationPatchPath,
@@ -275,6 +274,7 @@ Future<GameEditData?> showGameEditDialog(
         title: title,
         initialName: initialName,
         engine: engine,
+        coverSource: coverSource,
         initialCover: initialCoverPath,
         initialTranslationEnabled: initialTranslationEnabled,
         initialTranslationPatchPath: initialTranslationPatchPath,
@@ -293,6 +293,7 @@ Future<GameEditData?> showGameEditDialog(
       title: title,
       initialName: initialName,
       engine: engine,
+      coverSource: coverSource,
       initialCover: initialCoverPath,
       initialTranslationEnabled: initialTranslationEnabled,
       initialTranslationPatchPath: initialTranslationPatchPath,
@@ -312,6 +313,7 @@ class _MacosEditDialog extends StatefulWidget {
   final String title;
   final String initialName;
   final GameEngineKind engine;
+  final ProjectCoverImages coverSource;
   final String? initialCover;
   final bool initialTranslationEnabled;
   final String initialTranslationPatchPath;
@@ -326,6 +328,7 @@ class _MacosEditDialog extends StatefulWidget {
     required this.title,
     required this.initialName,
     required this.engine,
+    required this.coverSource,
     this.initialCover,
     required this.initialTranslationEnabled,
     required this.initialTranslationPatchPath,
@@ -347,6 +350,19 @@ class _MacosEditDialogState extends State<_MacosEditDialog> {
   );
   final ScrollController _scroll = ScrollController();
   String? _cover;
+  Uint8List? _coverImage;
+  bool get _hasCover => _cover != null || _coverImage != null;
+
+  Future<void> _pickCover() async {
+    final image = await showProjectCoverPicker(context, widget.coverSource);
+    if (image == null || !mounted) return;
+    setState(() => _coverImage = image);
+  }
+
+  void _clearCover() => setState(() {
+    _cover = null;
+    _coverImage = null;
+  });
   late bool _translationEnabled;
   late String _translationPatchPath;
   late bool _environmentPatchEnabled;
@@ -393,6 +409,7 @@ class _MacosEditDialogState extends State<_MacosEditDialog> {
     return GameEditData(
       name: _name.text.trim(),
       coverPath: _cover,
+      coverImage: _coverImage,
       translationEnabled: _translationEnabled,
       translationPatchPath: _translationPatchPath,
       environmentPatchEnabled: _environmentPatchEnabled,
@@ -469,10 +486,8 @@ class _MacosEditDialogState extends State<_MacosEditDialog> {
                       padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
                       child: _CoverTitleBlock(
                         coverPath: _cover,
-                        onTapCover: () async {
-                          final path = await _pickCoverFile();
-                          if (path != null) setState(() => _cover = path);
-                        },
+                        coverImage: _coverImage,
+                        onTapCover: _pickCover,
                         titleField: MacosTextField(
                           controller: _name,
                           placeholder: '游戏名称',
@@ -482,17 +497,14 @@ class _MacosEditDialogState extends State<_MacosEditDialog> {
                           PushButton(
                             controlSize: ControlSize.small,
                             secondary: true,
-                            onPressed: () async {
-                              final path = await _pickCoverFile();
-                              if (path != null) setState(() => _cover = path);
-                            },
-                            child: Text(_cover != null ? '更换封面' : '选择封面'),
+                            onPressed: _pickCover,
+                            child: Text(_hasCover ? '更换封面' : '选择封面'),
                           ),
-                          if (_cover != null)
+                          if (_hasCover)
                             PushButton(
                               controlSize: ControlSize.small,
                               secondary: true,
-                              onPressed: () => setState(() => _cover = null),
+                              onPressed: _clearCover,
                               child: const Text('清除'),
                             ),
                         ],
@@ -849,6 +861,7 @@ class _CupertinoEditDialog extends StatefulWidget {
   final String title;
   final String initialName;
   final GameEngineKind engine;
+  final ProjectCoverImages coverSource;
   final String? initialCover;
   final bool initialTranslationEnabled;
   final String initialTranslationPatchPath;
@@ -863,6 +876,7 @@ class _CupertinoEditDialog extends StatefulWidget {
     required this.title,
     required this.initialName,
     required this.engine,
+    required this.coverSource,
     this.initialCover,
     required this.initialTranslationEnabled,
     required this.initialTranslationPatchPath,
@@ -883,6 +897,19 @@ class _CupertinoEditDialogState extends State<_CupertinoEditDialog> {
     text: widget.initialName,
   );
   String? _cover;
+  Uint8List? _coverImage;
+  bool get _hasCover => _cover != null || _coverImage != null;
+
+  Future<void> _pickCover() async {
+    final image = await showProjectCoverPicker(context, widget.coverSource);
+    if (image == null || !mounted) return;
+    setState(() => _coverImage = image);
+  }
+
+  void _clearCover() => setState(() {
+    _cover = null;
+    _coverImage = null;
+  });
   late bool _translationEnabled;
   late String _translationPatchPath;
   late bool _environmentPatchEnabled;
@@ -1001,11 +1028,9 @@ class _CupertinoEditDialogState extends State<_CupertinoEditDialog> {
           const SizedBox(height: 12),
           _CoverTitleBlock(
             coverPath: _cover,
+            coverImage: _coverImage,
             thumbSize: 48,
-            onTapCover: () async {
-              final path = await _pickCoverFile();
-              if (path != null) setState(() => _cover = path);
-            },
+            onTapCover: _pickCover,
             titleField: CupertinoTextField(
               controller: _name,
               placeholder: '游戏名称',
@@ -1015,17 +1040,14 @@ class _CupertinoEditDialogState extends State<_CupertinoEditDialog> {
               CupertinoButton(
                 sizeStyle: CupertinoButtonSize.small,
                 padding: EdgeInsets.zero,
-                onPressed: () async {
-                  final path = await _pickCoverFile();
-                  if (path != null) setState(() => _cover = path);
-                },
-                child: Text(_cover != null ? '更换封面' : '选择封面'),
+                onPressed: _pickCover,
+                child: Text(_hasCover ? '更换封面' : '选择封面'),
               ),
-              if (_cover != null)
+              if (_hasCover)
                 CupertinoButton(
                   sizeStyle: CupertinoButtonSize.small,
                   padding: EdgeInsets.zero,
-                  onPressed: () => setState(() => _cover = null),
+                  onPressed: _clearCover,
                   child: const Text('清除'),
                 ),
             ],
@@ -1222,6 +1244,7 @@ class _CupertinoEditDialogState extends State<_CupertinoEditDialog> {
             GameEditData(
               name: _name.text.trim(),
               coverPath: _cover,
+              coverImage: _coverImage,
               translationEnabled: _translationEnabled,
               translationPatchPath: _translationPatchPath,
               environmentPatchEnabled: _environmentPatchEnabled,
@@ -1245,6 +1268,7 @@ class _MaterialEditDialog extends StatefulWidget {
   final String title;
   final String initialName;
   final GameEngineKind engine;
+  final ProjectCoverImages coverSource;
   final String? initialCover;
   final bool initialTranslationEnabled;
   final String initialTranslationPatchPath;
@@ -1259,6 +1283,7 @@ class _MaterialEditDialog extends StatefulWidget {
     required this.title,
     required this.initialName,
     required this.engine,
+    required this.coverSource,
     this.initialCover,
     required this.initialTranslationEnabled,
     required this.initialTranslationPatchPath,
@@ -1279,6 +1304,19 @@ class _MaterialEditDialogState extends State<_MaterialEditDialog> {
     text: widget.initialName,
   );
   String? _cover;
+  Uint8List? _coverImage;
+  bool get _hasCover => _cover != null || _coverImage != null;
+
+  Future<void> _pickCover() async {
+    final image = await showProjectCoverPicker(context, widget.coverSource);
+    if (image == null || !mounted) return;
+    setState(() => _coverImage = image);
+  }
+
+  void _clearCover() => setState(() {
+    _cover = null;
+    _coverImage = null;
+  });
   late bool _translationEnabled;
   late String _translationPatchPath;
   late bool _environmentPatchEnabled;
@@ -1359,11 +1397,9 @@ class _MaterialEditDialogState extends State<_MaterialEditDialog> {
             children: [
               _CoverTitleBlock(
                 coverPath: _cover,
+                coverImage: _coverImage,
                 thumbSize: 56,
-                onTapCover: () async {
-                  final path = await _pickCoverFile();
-                  if (path != null) setState(() => _cover = path);
-                },
+                onTapCover: _pickCover,
                 titleField: TextField(
                   controller: _name,
                   autofocus: true,
@@ -1374,18 +1410,12 @@ class _MaterialEditDialogState extends State<_MaterialEditDialog> {
                 ),
                 actions: [
                   TextButton.icon(
-                    onPressed: () async {
-                      final path = await _pickCoverFile();
-                      if (path != null) setState(() => _cover = path);
-                    },
+                    onPressed: _pickCover,
                     icon: const Icon(Icons.folder_open, size: 18),
-                    label: Text(_cover != null ? '更换封面' : '选择封面'),
+                    label: Text(_hasCover ? '更换封面' : '选择封面'),
                   ),
-                  if (_cover != null)
-                    TextButton(
-                      onPressed: () => setState(() => _cover = null),
-                      child: const Text('清除'),
-                    ),
+                  if (_hasCover)
+                    TextButton(onPressed: _clearCover, child: const Text('清除')),
                 ],
               ),
               if (showTranslation)
@@ -1560,6 +1590,7 @@ class _MaterialEditDialogState extends State<_MaterialEditDialog> {
             GameEditData(
               name: _name.text.trim(),
               coverPath: _cover,
+              coverImage: _coverImage,
               translationEnabled: _translationEnabled,
               translationPatchPath: _translationPatchPath,
               environmentPatchEnabled: _environmentPatchEnabled,
@@ -1580,6 +1611,7 @@ class _MaterialEditDialogState extends State<_MaterialEditDialog> {
 class _CoverTitleBlock extends StatelessWidget {
   const _CoverTitleBlock({
     required this.coverPath,
+    required this.coverImage,
     required this.titleField,
     required this.actions,
     this.onTapCover,
@@ -1587,6 +1619,7 @@ class _CoverTitleBlock extends StatelessWidget {
   });
 
   final String? coverPath;
+  final Uint8List? coverImage;
   final Widget titleField;
   final List<Widget> actions;
   final VoidCallback? onTapCover;
@@ -1599,7 +1632,11 @@ class _CoverTitleBlock extends StatelessWidget {
       children: [
         GestureDetector(
           onTap: onTapCover,
-          child: _CoverThumb(path: coverPath, size: thumbSize),
+          child: _CoverThumb(
+            path: coverPath,
+            bytes: coverImage,
+            size: thumbSize,
+          ),
         ),
         const SizedBox(width: 12),
         Expanded(
@@ -1622,13 +1659,29 @@ class _CoverTitleBlock extends StatelessWidget {
 
 class _CoverThumb extends StatelessWidget {
   final String? path;
+  final Uint8List? bytes;
   final double size;
 
-  const _CoverThumb({required this.path, required this.size});
+  const _CoverThumb({
+    required this.path,
+    required this.bytes,
+    required this.size,
+  });
 
   @override
   Widget build(BuildContext context) {
     final dark = MediaQuery.platformBrightnessOf(context) == Brightness.dark;
+    if (bytes != null) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(6),
+        child: Image.memory(
+          bytes!,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+        ),
+      );
+    }
     if (path != null && File(path!).existsSync()) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(6),
@@ -1662,6 +1715,7 @@ class _FluentEditDialog extends StatefulWidget {
   final String title;
   final String initialName;
   final GameEngineKind engine;
+  final ProjectCoverImages coverSource;
   final String? initialCover;
   final bool initialTranslationEnabled;
   final String initialTranslationPatchPath;
@@ -1676,6 +1730,7 @@ class _FluentEditDialog extends StatefulWidget {
     required this.title,
     required this.initialName,
     required this.engine,
+    required this.coverSource,
     this.initialCover,
     required this.initialTranslationEnabled,
     required this.initialTranslationPatchPath,
@@ -1696,6 +1751,19 @@ class _FluentEditDialogState extends State<_FluentEditDialog> {
     text: widget.initialName,
   );
   String? _cover;
+  Uint8List? _coverImage;
+  bool get _hasCover => _cover != null || _coverImage != null;
+
+  Future<void> _pickCover() async {
+    final image = await showProjectCoverPicker(context, widget.coverSource);
+    if (image == null || !mounted) return;
+    setState(() => _coverImage = image);
+  }
+
+  void _clearCover() => setState(() {
+    _cover = null;
+    _coverImage = null;
+  });
   late bool _translationEnabled;
   late String _translationPatchPath;
   late bool _environmentPatchEnabled;
@@ -1777,11 +1845,9 @@ class _FluentEditDialogState extends State<_FluentEditDialog> {
             children: [
               _CoverTitleBlock(
                 coverPath: _cover,
+                coverImage: _coverImage,
                 thumbSize: 52,
-                onTapCover: () async {
-                  final path = await _pickCoverFile();
-                  if (path != null) setState(() => _cover = path);
-                },
+                onTapCover: _pickCover,
                 titleField: fluent.InfoLabel(
                   label: '游戏名称',
                   child: fluent.TextBox(
@@ -1792,15 +1858,12 @@ class _FluentEditDialogState extends State<_FluentEditDialog> {
                 ),
                 actions: [
                   fluent.Button(
-                    onPressed: () async {
-                      final path = await _pickCoverFile();
-                      if (path != null) setState(() => _cover = path);
-                    },
-                    child: Text(_cover != null ? '更换封面' : '选择封面'),
+                    onPressed: _pickCover,
+                    child: Text(_hasCover ? '更换封面' : '选择封面'),
                   ),
-                  if (_cover != null)
+                  if (_hasCover)
                     fluent.Button(
-                      onPressed: () => setState(() => _cover = null),
+                      onPressed: _clearCover,
                       child: const Text('清除'),
                     ),
                 ],
@@ -1997,6 +2060,7 @@ class _FluentEditDialogState extends State<_FluentEditDialog> {
             GameEditData(
               name: _name.text.trim(),
               coverPath: _cover,
+              coverImage: _coverImage,
               translationEnabled: _translationEnabled,
               translationPatchPath: _translationPatchPath,
               environmentPatchEnabled: _environmentPatchEnabled,
@@ -2019,6 +2083,7 @@ Future<GameEditData?> showMiuixGameEditDialog(
   required String title,
   required String initialName,
   required GameEngineKind engine,
+  required ProjectCoverImages coverSource,
   String? initialCoverPath,
   required bool initialTranslationEnabled,
   required String initialTranslationPatchPath,
@@ -2042,6 +2107,7 @@ Future<GameEditData?> showMiuixGameEditDialog(
           initialName: initialName,
           initialCover: initialCoverPath,
           engine: engine,
+          coverSource: coverSource,
           initialTranslationEnabled: initialTranslationEnabled,
           initialTranslationPatchPath: initialTranslationPatchPath,
           initialEnvironmentPatchEnabled: initialEnvironmentPatchEnabled,
@@ -2063,6 +2129,7 @@ class _MiuixEditForm extends StatefulWidget {
     required this.initialName,
     required this.initialCover,
     required this.engine,
+    required this.coverSource,
     required this.initialTranslationEnabled,
     required this.initialTranslationPatchPath,
     required this.initialEnvironmentPatchEnabled,
@@ -2078,6 +2145,7 @@ class _MiuixEditForm extends StatefulWidget {
   final String initialName;
   final String? initialCover;
   final GameEngineKind engine;
+  final ProjectCoverImages coverSource;
   final bool initialTranslationEnabled;
   final String initialTranslationPatchPath;
   final bool initialEnvironmentPatchEnabled;
@@ -2098,6 +2166,19 @@ class _MiuixEditFormState extends State<_MiuixEditForm> {
     text: widget.initialName,
   );
   String? _cover;
+  Uint8List? _coverImage;
+  bool get _hasCover => _cover != null || _coverImage != null;
+
+  Future<void> _pickCover() async {
+    final image = await showProjectCoverPicker(context, widget.coverSource);
+    if (image == null || !mounted) return;
+    setState(() => _coverImage = image);
+  }
+
+  void _clearCover() => setState(() {
+    _cover = null;
+    _coverImage = null;
+  });
   late bool _translationEnabled;
   late String _translationPatchPath;
   late bool _environmentPatchEnabled;
@@ -2148,6 +2229,7 @@ class _MiuixEditFormState extends State<_MiuixEditForm> {
     return GameEditData(
       name: _name.text.trim(),
       coverPath: _cover,
+      coverImage: _coverImage,
       translationEnabled: _translationEnabled,
       translationPatchPath: _translationPatchPath,
       environmentPatchEnabled: _environmentPatchEnabled,
@@ -2205,13 +2287,12 @@ class _MiuixEditFormState extends State<_MiuixEditForm> {
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             GestureDetector(
-                              onTap: () async {
-                                final path = await _pickCoverFile();
-                                if (path != null) {
-                                  setState(() => _cover = path);
-                                }
-                              },
-                              child: _CoverThumb(path: _cover, size: 64),
+                              onTap: _pickCover,
+                              child: _CoverThumb(
+                                path: _cover,
+                                bytes: _coverImage,
+                                size: 64,
+                              ),
                             ),
                             const SizedBox(width: 14),
                             Expanded(
@@ -2229,20 +2310,12 @@ class _MiuixEditFormState extends State<_MiuixEditForm> {
                         Row(
                           children: [
                             MiuixTextButton(
-                              _cover == null ? '选择封面' : '更换封面',
-                              onPressed: () async {
-                                final path = await _pickCoverFile();
-                                if (path != null) {
-                                  setState(() => _cover = path);
-                                }
-                              },
+                              _hasCover ? '更换封面' : '选择封面',
+                              onPressed: _pickCover,
                             ),
                             const SizedBox(width: 12),
-                            if (_cover != null)
-                              MiuixTextButton(
-                                '清除',
-                                onPressed: () => setState(() => _cover = null),
-                              ),
+                            if (_hasCover)
+                              MiuixTextButton('清除', onPressed: _clearCover),
                           ],
                         ),
                       ],

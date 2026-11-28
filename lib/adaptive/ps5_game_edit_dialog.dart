@@ -10,7 +10,9 @@ import '../models/input_gate.dart';
 import '../models/render_backend.dart';
 import '../screens/translation_font_picker.dart';
 import '../services/app_info.dart';
+import '../services/project_cover_images.dart';
 import '../widgets/ps5_file_picker.dart';
+import 'project_cover_picker.dart';
 import 'ps5_chrome.dart';
 import 'ps5_sounds.dart';
 
@@ -19,6 +21,7 @@ Future<GameEditData?> showPs5GameEditDialog(
   required String title,
   required String initialName,
   required GameEngineKind engine,
+  required ProjectCoverImages coverSource,
   String? initialCoverPath,
   bool initialTranslationEnabled = false,
   String initialTranslationPatchPath = '',
@@ -40,6 +43,7 @@ Future<GameEditData?> showPs5GameEditDialog(
         title: title,
         initialName: initialName,
         engine: engine,
+        coverSource: coverSource,
         initialCoverPath: initialCoverPath,
         initialTranslationEnabled: initialTranslationEnabled,
         initialTranslationPatchPath: initialTranslationPatchPath,
@@ -81,6 +85,7 @@ class Ps5GameEditDialog extends StatefulWidget {
     required this.title,
     required this.initialName,
     required this.engine,
+    required this.coverSource,
     this.initialCoverPath,
     required this.initialTranslationEnabled,
     required this.initialTranslationPatchPath,
@@ -95,6 +100,7 @@ class Ps5GameEditDialog extends StatefulWidget {
   final String title;
   final String initialName;
   final GameEngineKind engine;
+  final ProjectCoverImages coverSource;
   final String? initialCoverPath;
   final bool initialTranslationEnabled;
   final String initialTranslationPatchPath;
@@ -114,6 +120,8 @@ class _Ps5GameEditDialogState extends State<Ps5GameEditDialog> {
     text: widget.initialName,
   );
   String? _coverPath;
+  Uint8List? _coverImage;
+  bool get _hasCover => _coverPath != null || _coverImage != null;
   late bool _translationEnabled;
   late String _translationPatchPath;
   late bool _environmentPatchEnabled;
@@ -146,18 +154,8 @@ class _Ps5GameEditDialogState extends State<Ps5GameEditDialog> {
   }
 
   Future<void> _chooseCover() async {
-    final path = await showPs5FilePicker(
-      context,
-      mode: Ps5FilePickerMode.file,
-      title: '选择封面图片',
-      initialDirectory: _coverPath == null
-          ? null
-          : File(_coverPath!).parent.path,
-      allowedExtensions: const {'png', 'jpg', 'jpeg', 'bmp', 'webp'},
-    );
-    if (path != null && mounted) {
-      setState(() => _coverPath = path);
-    }
+    final image = await showProjectCoverPicker(context, widget.coverSource);
+    if (image != null && mounted) setState(() => _coverImage = image);
   }
 
   Future<void> _chooseTranslationPatch() async {
@@ -252,6 +250,7 @@ class _Ps5GameEditDialogState extends State<Ps5GameEditDialog> {
       GameEditData(
         name: _name.text.trim(),
         coverPath: _coverPath,
+        coverImage: _coverImage,
         translationEnabled: _translationEnabled,
         translationPatchPath: _translationPatchPath,
         environmentPatchEnabled: _environmentPatchEnabled,
@@ -363,9 +362,14 @@ class _Ps5GameEditDialogState extends State<Ps5GameEditDialog> {
                                   aspectRatio: 2 / 3,
                                   child: ClipRRect(
                                     borderRadius: BorderRadius.circular(3),
-                                    child:
-                                        _coverPath != null &&
-                                            File(_coverPath!).existsSync()
+                                    child: _coverImage != null
+                                        ? Image.memory(
+                                            _coverImage!,
+                                            fit: BoxFit.cover,
+                                            width: double.infinity,
+                                          )
+                                        : _coverPath != null &&
+                                              File(_coverPath!).existsSync()
                                         ? Image.file(
                                             File(_coverPath!),
                                             fit: BoxFit.cover,
@@ -409,18 +413,17 @@ class _Ps5GameEditDialogState extends State<Ps5GameEditDialog> {
                                           icon: Icons.image_search_rounded,
                                           onPressed: _chooseCover,
                                           child: Text(
-                                            _coverPath == null
-                                                ? '选择封面'
-                                                : '更换封面',
+                                            !_hasCover ? '选择封面' : '更换封面',
                                           ),
                                         ),
-                                        if (_coverPath != null)
+                                        if (_hasCover)
                                           Ps5Button(
                                             icon: Icons.delete_outline_rounded,
                                             destructive: true,
-                                            onPressed: () => setState(
-                                              () => _coverPath = null,
-                                            ),
+                                            onPressed: () => setState(() {
+                                              _coverPath = null;
+                                              _coverImage = null;
+                                            }),
                                             child: const Text('清除封面'),
                                           ),
                                       ],
@@ -550,10 +553,11 @@ class _Ps5GameEditDialogState extends State<Ps5GameEditDialog> {
                                                 ),
                                             ],
                                           );
-                                      if (value != null && mounted)
+                                      if (value != null && mounted) {
                                         setState(
                                           () => _katzeScriptEncoding = value,
                                         );
+                                      }
                                     },
                                   ),
                                 if (showRuntimePlatform)
