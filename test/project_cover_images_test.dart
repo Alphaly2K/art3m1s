@@ -50,6 +50,22 @@ void main() {
     expect((await image.read())?.bytes, _png);
   });
 
+  test('XP3 indexes TLG and PAC recognizes extensionless PGD images', () async {
+    _write(root, 'image.xp3', _xp3(_png, entryName: '画像/TITLE.TLG'));
+    _write(root, 'graphics.pac', _pac('TITLE_BG', ascii.encode('PGD3')));
+    _write(root, 'script.pac', _pac('SCRIPT', ascii.encode('not an image')));
+    final krkr = await ProjectCoverImages(
+      root.path,
+      GameEngineKind.krkr,
+    ).scan();
+    final sena = await ProjectCoverImages(
+      root.path,
+      GameEngineKind.sena,
+    ).scan();
+    expect(krkr.images.single.name, '画像/TITLE.TLG');
+    expect(sena.images.single.name, 'TITLE_BG');
+  });
+
   test('RFVP lists an image without requiring a filename extension', () async {
     final name = ascii.encode('TITLE_BG\u0000');
     final data = ascii.encode('hzc1fixture');
@@ -178,11 +194,10 @@ Uint8List _pac(String name, List<int> payload) {
   return Uint8List.fromList([...bytes, ...payload]);
 }
 
-Uint8List _xp3(Uint8List payload) {
+Uint8List _xp3(Uint8List payload, {String entryName = '画像/title.png'}) {
   final first = payload.sublist(0, 9);
   final second = payload.sublist(9);
   final compressed = zlib.encode(second);
-  const entryName = '画像/title.png';
   final info = ByteData(22 + entryName.length * 2)
     ..setUint64(4, payload.length, Endian.little)
     ..setUint64(12, first.length + compressed.length, Endian.little)

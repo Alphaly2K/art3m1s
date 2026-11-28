@@ -1,9 +1,25 @@
 part of 'project_cover_images.dart';
 
-enum _NativeImageFormat { nvsg, g00, hg3, pal }
+enum _NativeImageFormat { nvsg, g00, hg3, pal, tlg, tga }
 
 typedef _CoverSink = Void Function(Pointer<Uint8>, Size, Uint32, Uint32);
 typedef _CoverEntry = Void Function(Size, Pointer<Uint8>, Size);
+typedef _CoverResolve =
+    Size Function(Pointer<Uint8>, Size, Pointer<Pointer<Uint8>>);
+typedef _PalDecodeNative =
+    Int32 Function(
+      Pointer<Uint8>,
+      Size,
+      Pointer<NativeFunction<_CoverResolve>>,
+      Pointer<NativeFunction<_CoverSink>>,
+    );
+typedef _PalDecode =
+    int Function(
+      Pointer<Uint8>,
+      int,
+      Pointer<NativeFunction<_CoverResolve>>,
+      Pointer<NativeFunction<_CoverSink>>,
+    );
 typedef _CoreDecode =
     Int32 Function(
       Uint32,
@@ -86,11 +102,52 @@ CoverImageData? _decodeNative(_NativeImageFormat format, Uint8List bytes) {
       _NativeImageFormat.nvsg => 1,
       _NativeImageFormat.g00 => 2,
       _NativeImageFormat.pal => 3,
+      _NativeImageFormat.tlg => 4,
+      _NativeImageFormat.tga => 5,
       _NativeImageFormat.hg3 => throw StateError('HG-3 uses the Katze host'),
     };
     return _collectNative((sink) => decode(kind, input, bytes.length, sink));
   } finally {
     malloc.free(input);
+  }
+}
+
+CoverImageData? _decodePalDelta(ProjectCoverImage image, Uint8List bytes) {
+  final decode = openEngineCoreLibrary()
+      .lookupFunction<_PalDecodeNative, _PalDecode>(
+        'art3m1s_cover_decode_sena_v1',
+      );
+  final input = malloc.allocate<Uint8>(bytes.length);
+  final allocated = <Pointer<Uint8>>[];
+  final seen = <String>{};
+  var remainingBytes = 2 * _maxImageBytes - bytes.length;
+  final resolve = NativeCallable<_CoverResolve>.isolateLocal((
+    name,
+    size,
+    output,
+  ) {
+    final resource = utf8.decode(name.asTypedList(size), allowMalformed: true);
+    if (!seen.add(resource.toLowerCase())) return 0;
+    final base = _readPalBase(image, resource);
+    if (base == null || base.length > remainingBytes) return 0;
+    final buffer = malloc.allocate<Uint8>(base.length);
+    allocated.add(buffer);
+    buffer.asTypedList(base.length).setAll(0, base);
+    output.value = buffer;
+    remainingBytes -= base.length;
+    return base.length;
+  }, exceptionalReturn: 0);
+  try {
+    input.asTypedList(bytes.length).setAll(0, bytes);
+    return _collectNative(
+      (sink) => decode(input, bytes.length, resolve.nativeFunction, sink),
+    );
+  } finally {
+    resolve.close();
+    malloc.free(input);
+    for (final buffer in allocated) {
+      malloc.free(buffer);
+    }
   }
 }
 

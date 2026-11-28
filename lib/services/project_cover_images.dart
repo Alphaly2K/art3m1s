@@ -22,6 +22,12 @@ String _basename(String path) => path.replaceAll('\\', '/').split('/').last;
 
 bool _isImage(String name) => _imageExtensions.any(name.toLowerCase().endsWith);
 
+_NativeImageFormat? _coverFormat(String name) => switch (name.toLowerCase()) {
+  final lower when lower.endsWith('.tlg') => _NativeImageFormat.tlg,
+  final lower when lower.endsWith('.tga') => _NativeImageFormat.tga,
+  _ => null,
+};
+
 class ProjectCoverImages {
   const ProjectCoverImages(this.path, this.engine);
 
@@ -51,6 +57,7 @@ class ProjectCoverImage {
     this.pfsName,
     this.pfsEncoding,
     this._nativeFormat,
+    this._palRoot,
     this.katzeEntry = -1,
   });
 
@@ -62,6 +69,7 @@ class ProjectCoverImage {
   final String? pfsName;
   final String? pfsEncoding;
   final _NativeImageFormat? _nativeFormat;
+  final String? _palRoot;
   final int katzeEntry;
 
   Future<CoverImageData?> read() => _readInBackground(this);
@@ -84,6 +92,9 @@ Future<CoverImageData?> _readInBackground(ProjectCoverImage image) =>
         }
         final bytes = _readImage(image);
         if (bytes == null) return null;
+        if (format == _NativeImageFormat.pal && _isPgd3(bytes)) {
+          return _decodePalDelta(image, bytes);
+        }
         return format == null
             ? CoverImageData(bytes)
             : _decodeNative(format, bytes);
@@ -192,14 +203,19 @@ Future<CoverImageCatalog> _scan(ProjectCoverImages source) async {
       } else if (!isArchive) {
         final lower = relative.toLowerCase();
         final native = switch (source.engine) {
-          GameEngineKind.sena => _palImageFormat(lower),
+          GameEngineKind.sena
+              when lower.endsWith('.pgd') ||
+                  lower.endsWith('.tga') ||
+                  (!_basename(lower).contains('.') &&
+                      await _hasPalMagic(entity)) =>
+            _NativeImageFormat.pal,
           GameEngineKind.siglus when lower.endsWith('.g00') =>
             _NativeImageFormat.g00,
           GameEngineKind.katze when lower.endsWith('.hg3') =>
             _NativeImageFormat.hg3,
           GameEngineKind.rfvp when await _hasNvsgMagic(entity) =>
             _NativeImageFormat.nvsg,
-          _ => null,
+          _ => _coverFormat(lower),
         };
         if (_isImage(relative) || native != null) {
           images.add(
@@ -207,6 +223,7 @@ Future<CoverImageCatalog> _scan(ProjectCoverImages source) async {
               name: relative,
               filePath: entity.path,
               nativeFormat: native,
+              palRoot: native == _NativeImageFormat.pal ? root.path : null,
             ),
           );
         }
@@ -220,7 +237,7 @@ Future<CoverImageCatalog> _scan(ProjectCoverImages source) async {
     try {
       final entries = switch (source.engine) {
         GameEngineKind.art3m1s => _pfsImages(archive, displayName),
-        GameEngineKind.sena => _pacImages(archive, displayName),
+        GameEngineKind.sena => _pacImages(archive, displayName, root.path),
         GameEngineKind.krkr => _xp3Images(archive, displayName),
         GameEngineKind.katze => _katzeImages(archive, displayName),
         GameEngineKind.rfvp => _rfvpImages(archive, displayName),

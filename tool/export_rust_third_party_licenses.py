@@ -54,7 +54,7 @@ def inherited_license(directory: Path, declared: str) -> list[Path]:
     return []
 
 
-def export(metadata: dict) -> list[dict[str, str]]:
+def export(metadata: dict, notices: Path) -> list[dict[str, str]]:
     exported: list[dict[str, str]] = []
     missing: list[str] = []
     for package in sorted(metadata["packages"], key=lambda p: (p["name"], p["version"])):
@@ -65,6 +65,9 @@ def export(metadata: dict) -> list[dict[str, str]]:
             explicit = directory / package["license_file"]
             if explicit not in files:
                 files.append(explicit)
+        notice = notices / f"{package['name']}-{package['version']}.txt"
+        if not files and notice.is_file():
+            files = [notice]
         local = package.get("source") is None
         if not files and local:
             files = inherited_license(directory, declared)
@@ -115,16 +118,16 @@ def main() -> None:
     parser.add_argument("--metadata", type=Path, help="Reuse cargo metadata --all-features --locked output")
     parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parents[1] / "assets/licenses/rust_third_party.json")
     args = parser.parse_args()
+    core = (args.core or default_core()).resolve()
     if args.metadata:
         metadata = json.loads(args.metadata.read_text())
     else:
-        core = (args.core or default_core()).resolve()
         result = subprocess.run([
             "cargo", "metadata", "--manifest-path", str(core / "Cargo.toml"),
             "--all-features", "--locked", "--format-version", "1",
         ], cwd=core, check=True, stdout=subprocess.PIPE, text=True)
         metadata = json.loads(result.stdout)
-    payload = export(metadata)
+    payload = export(metadata, core / "LICENSES")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"wrote {len(payload)} licenses to {args.output}")

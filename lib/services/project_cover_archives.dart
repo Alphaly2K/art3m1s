@@ -28,9 +28,11 @@ List<ProjectCoverImage>? _pfsImages(String path, String displayName) {
     final count = bridge.entryCount(layer);
     for (var index = 0; index < count; index++) {
       final rawName = bridge.entryPath(layer, index);
-      if (rawName == null || !_isImage(rawName)) continue;
+      if (rawName == null) continue;
       final name = ProjectVfs.normalizeRelativePath(rawName);
       if (name == null) continue;
+      final format = _coverFormat(name);
+      if (!_isImage(name) && format == null) continue;
       final size =
           bridge.entrySize(layer, index) ?? bridge.fileSize(layer, rawName);
       if (size <= 0 || size > _maxImageBytes) continue;
@@ -42,6 +44,7 @@ List<ProjectCoverImage>? _pfsImages(String path, String displayName) {
           size: size,
           pfsName: rawName,
           pfsEncoding: selectedEncoding,
+          nativeFormat: format,
         ),
       );
     }
@@ -55,7 +58,12 @@ const _maxIndexBytes = 32 * 1024 * 1024;
 const _pacHeaderSize = 0x0c + 255 * 8;
 const _pacStride = 40;
 
-List<ProjectCoverImage> _pacImages(String path, String displayName) {
+List<ProjectCoverImage> _pacImages(
+  String path,
+  String displayName,
+  String root, {
+  bool Function(String)? matches,
+}) {
   final file = File(path).openSync();
   try {
     final length = file.lengthSync();
@@ -91,9 +99,7 @@ List<ProjectCoverImage> _pacImages(String path, String displayName) {
         final name = ProjectVfs.normalizeRelativePath(
           ProjectCharset.decode(rawName, 'Shift_JIS'),
         );
-        if (name == null) continue;
-        final native = _palImageFormat(name.toLowerCase());
-        if (!_isImage(name) && native == null) continue;
+        if (name == null || (matches != null && !matches(name))) continue;
         final size = data.getUint32(start + 32, Endian.little);
         final offset = data.getUint32(start + 36, Endian.little);
         if (size <= 0 ||
@@ -101,6 +107,16 @@ List<ProjectCoverImage> _pacImages(String path, String displayName) {
             offset < dataStart ||
             offset + size > length)
           continue;
+        final lower = name.toLowerCase();
+        var native = lower.endsWith('.pgd') || lower.endsWith('.tga')
+            ? _NativeImageFormat.pal
+            : _coverFormat(lower);
+        if (native == null && !_isImage(name)) {
+          if (_basename(lower).contains('.') || size < 4) continue;
+          file.setPositionSync(offset);
+          if (!_palMagic(_readExactly(file, 4))) continue;
+          native = _NativeImageFormat.pal;
+        }
         images.add(
           ProjectCoverImage._(
             name: name,
@@ -109,6 +125,7 @@ List<ProjectCoverImage> _pacImages(String path, String displayName) {
             size: size,
             segments: [_Segment(offset, size, size, false)],
             nativeFormat: native,
+            palRoot: root,
           ),
         );
       }
@@ -242,7 +259,9 @@ void _readXp3Index(
           info.getUint16(22 + 2 * i, Endian.little),
       ]),
     );
-    if (name == null || !_isImage(name)) continue;
+    if (name == null) continue;
+    final format = _coverFormat(name);
+    if (!_isImage(name) && format == null) continue;
     final table = ByteData.sublistView(segmentTable);
     final segments = <_Segment>[];
     var total = 0;
@@ -274,6 +293,7 @@ void _readXp3Index(
         archiveName: displayName,
         size: size,
         segments: segments,
+        nativeFormat: format,
       ),
     );
   }
@@ -369,8 +389,8 @@ List<ProjectCoverImage> _rfvpImages(String path, String displayName) {
         decodedNames[nameOffset] ?? '',
       );
       if (name == null) continue;
-      _NativeImageFormat? format;
-      if (!_isImage(name)) {
+      var format = _coverFormat(name);
+      if (format == null && !_isImage(name)) {
         file.setPositionSync(offset);
         if (!_nvsgMagic(_readExactly(file, 4))) continue;
         format = _NativeImageFormat.nvsg;
@@ -392,7 +412,89 @@ List<ProjectCoverImage> _rfvpImages(String path, String displayName) {
   }
 }
 
-_NativeImageFormat? _palImageFormat(String lower) =>
-    lower.endsWith('.pgd') || lower.endsWith('.tga')
-    ? _NativeImageFormat.pal
-    : null;
+bool _isPgd3(Uint8List bytes) =>
+    bytes.length >= 4 &&
+    bytes[0] == 0x50 &&
+    bytes[1] == 0x47 &&
+    bytes[2] == 0x44 &&
+    bytes[3] == 0x33;
+
+bool _palMagic(Uint8List bytes) =>
+    _isPgd3(bytes) ||
+    (bytes.length >= 3 &&
+        bytes[0] == 0x47 &&
+        bytes[1] == 0x45 &&
+        bytes[2] == 0x20);
+
+Future<bool> _hasPalMagic(File file) async {
+  try {
+    final input = await file.open();
+    try {
+      return _palMagic(await input.read(4));
+    } finally {
+      await input.close();
+    }
+  } on FileSystemException {
+    return false;
+  }
+}
+
+Uint8List? _readPalBase(ProjectCoverImage image, String resource) {
+  final name = ProjectVfs.normalizeRelativePath(resource)?.toLowerCase();
+  final root = image._palRoot;
+  if (name == null || root == null) return null;
+  final candidateNames = {
+    name,
+    if (!_basename(name).contains('.')) '$name.pgd',
+  };
+  bool matches(String relative) =>
+      candidateNames.contains(relative.toLowerCase());
+
+  Uint8List? findInArchive(String path, String displayName) {
+    try {
+      for (final entry in _pacImages(
+        path,
+        displayName,
+        root,
+        matches: matches,
+      )) {
+        if (entry.filePath == image.filePath && entry.name == image.name)
+          continue;
+        final bytes = _readImage(entry);
+        if (bytes != null) return bytes;
+      }
+    } on Exception {
+      return null;
+    }
+    return null;
+  }
+
+  final origin = image.archiveName;
+  if (origin != null) {
+    final bytes = findInArchive(image.filePath, origin);
+    if (bytes != null) return bytes;
+  }
+  final archives = <File>[];
+  final directory = Directory(root);
+  final prefix = directory.path.endsWith(Platform.pathSeparator)
+      ? directory.path
+      : '${directory.path}${Platform.pathSeparator}';
+  for (final entry in directory.listSync(recursive: true, followLinks: false)) {
+    if (entry is! File || entry.path == image.filePath) continue;
+    final relative = entry.path.substring(prefix.length).replaceAll('\\', '/');
+    if (matches(relative)) {
+      final bytes = _readImage(
+        ProjectCoverImage._(name: relative, filePath: entry.path),
+      );
+      if (bytes != null) return bytes;
+    } else if (relative.toLowerCase().endsWith('.pac')) {
+      archives.add(entry);
+    }
+  }
+  archives.sort((a, b) => a.path.compareTo(b.path));
+  for (final archive in archives) {
+    final bytes = findInArchive(archive.path, _basename(archive.path));
+    if (bytes != null) return bytes;
+  }
+  return null;
+}
