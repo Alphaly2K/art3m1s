@@ -75,11 +75,6 @@ class Ps5ShellApp extends StatelessWidget {
         backgroundColor: Ps5Colors.panelStrong,
         surfaceTintColor: Colors.transparent,
       ),
-      snackBarTheme: const SnackBarThemeData(
-        backgroundColor: Ps5Colors.panelStrong,
-        contentTextStyle: TextStyle(color: Ps5Colors.text),
-        behavior: SnackBarBehavior.floating,
-      ),
       scrollbarTheme: ScrollbarThemeData(
         thumbColor: WidgetStatePropertyAll(
           Ps5Colors.textMuted.withValues(alpha: 0.45),

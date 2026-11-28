@@ -4,11 +4,17 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter_miuix/miuix.dart';
 
+import 'ps5_chrome.dart';
+
 /// 轻量提示。
 ///
-/// Material 壳里走 [ScaffoldMessenger]（保持平台惯例）；
-/// macOS / Cupertino 壳没有 ScaffoldMessenger，退化为顶层 Overlay toast。
+/// 普通模式沿用平台提示，大屏幕模式使用独立通知。
 void notify(BuildContext context, String message) {
+  if (usesPs5Chrome(context)) {
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay != null) _showBigScreenToast(overlay, message);
+    return;
+  }
   final messenger = MiuixTheme.maybeOf(context) == null
       ? ScaffoldMessenger.maybeOf(context)
       : null;
@@ -25,6 +31,113 @@ void notify(BuildContext context, String message) {
   Timer(const Duration(milliseconds: 2400), () {
     if (entry.mounted) entry.remove();
   });
+}
+
+final _bigScreenToasts = Expando<VoidCallback>();
+
+void _showBigScreenToast(OverlayState overlay, String message) {
+  _bigScreenToasts[overlay]?.call();
+  final entry = OverlayEntry(builder: (_) => _BigScreenToast(message: message));
+  late final Timer timeout;
+  void close() {
+    timeout.cancel();
+    _bigScreenToasts[overlay] = null;
+    entry
+      ..remove()
+      ..dispose();
+  }
+
+  _bigScreenToasts[overlay] = close;
+  overlay.insert(entry);
+  timeout = Timer(const Duration(milliseconds: 3200), close);
+}
+
+class _BigScreenToast extends StatelessWidget {
+  const _BigScreenToast({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return Positioned(
+      top: 0,
+      left: 0,
+      right: 0,
+      child: IgnorePointer(
+        child: SafeArea(
+          bottom: false,
+          minimum: const EdgeInsets.fromLTRB(24, 76, 24, 0),
+          child: Align(
+            alignment: AlignmentDirectional.topEnd,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 392),
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(begin: reduceMotion ? 1.0 : 0.0, end: 1.0),
+                duration: reduceMotion
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                builder: (context, value, child) => Opacity(
+                  opacity: value,
+                  child: Transform.translate(
+                    offset: Offset(0, -8 * (1 - value)),
+                    child: child,
+                  ),
+                ),
+                child: Semantics(
+                  liveRegion: true,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Ps5Colors.panelStrong,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Ps5Colors.line),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x66000000),
+                          blurRadius: 20,
+                          offset: Offset(0, 7),
+                        ),
+                      ],
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 13,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.info_outline_rounded,
+                            size: 20,
+                            color: Ps5Colors.accent,
+                          ),
+                          const SizedBox(width: 12),
+                          Flexible(
+                            child: Text(
+                              message,
+                              style: const TextStyle(
+                                color: Ps5Colors.text,
+                                decoration: TextDecoration.none,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w500,
+                                height: 1.35,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// 不可交互的长任务进度层；用于 SAF 复制等不能瞬间完成的操作。

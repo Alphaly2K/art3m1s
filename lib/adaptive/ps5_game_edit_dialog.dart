@@ -413,7 +413,7 @@ class _Ps5GameEditDialogState extends State<Ps5GameEditDialog> {
                                           icon: Icons.image_search_rounded,
                                           onPressed: _chooseCover,
                                           child: Text(
-                                            !_hasCover ? '选择封面' : '更换封面',
+                                            _hasCover ? '更换封面' : '从游戏资源选封面',
                                           ),
                                         ),
                                         if (_hasCover)

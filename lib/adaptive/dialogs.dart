@@ -498,7 +498,7 @@ class _MacosEditDialogState extends State<_MacosEditDialog> {
                             controlSize: ControlSize.small,
                             secondary: true,
                             onPressed: _pickCover,
-                            child: Text(_hasCover ? '更换封面' : '选择封面'),
+                            child: Text(_hasCover ? '更换封面' : '从游戏资源选封面'),
                           ),
                           if (_hasCover)
                             PushButton(
@@ -1041,7 +1041,7 @@ class _CupertinoEditDialogState extends State<_CupertinoEditDialog> {
                 sizeStyle: CupertinoButtonSize.small,
                 padding: EdgeInsets.zero,
                 onPressed: _pickCover,
-                child: Text(_hasCover ? '更换封面' : '选择封面'),
+                child: Text(_hasCover ? '更换封面' : '从游戏资源选封面'),
               ),
               if (_hasCover)
                 CupertinoButton(
@@ -1412,7 +1412,7 @@ class _MaterialEditDialogState extends State<_MaterialEditDialog> {
                   TextButton.icon(
                     onPressed: _pickCover,
                     icon: const Icon(Icons.folder_open, size: 18),
-                    label: Text(_hasCover ? '更换封面' : '选择封面'),
+                    label: Text(_hasCover ? '更换封面' : '从游戏资源选封面'),
                   ),
                   if (_hasCover)
                     TextButton(onPressed: _clearCover, child: const Text('清除')),
@@ -1859,7 +1859,7 @@ class _FluentEditDialogState extends State<_FluentEditDialog> {
                 actions: [
                   fluent.Button(
                     onPressed: _pickCover,
-                    child: Text(_hasCover ? '更换封面' : '选择封面'),
+                    child: Text(_hasCover ? '更换封面' : '从游戏资源选封面'),
                   ),
                   if (_hasCover)
                     fluent.Button(
@@ -2310,7 +2310,7 @@ class _MiuixEditFormState extends State<_MiuixEditForm> {
                         Row(
                           children: [
                             MiuixTextButton(
-                              _hasCover ? '更换封面' : '选择封面',
+                              _hasCover ? '更换封面' : '从游戏资源选封面',
                               onPressed: _pickCover,
                             ),
                             const SizedBox(width: 12),

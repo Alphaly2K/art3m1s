@@ -14,6 +14,7 @@ import 'package:macos_window_utils/ns_window_delegate_handler/ns_window_delegate
 import 'package:macos_window_utils/window_manipulator.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../adaptive/feedback.dart';
 import '../controllers/mobile_touchpad.dart';
 import '../controllers/ps5_input.dart';
 import '../controllers/two_finger_gesture.dart';
@@ -384,9 +385,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       Log.error('[Player] 初始化失败: $error\n$stackTrace');
       _bridge.shutdown();
       if (mounted && !_closing) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('游戏启动失败: $error')));
+        notify(context, '游戏启动失败: $error');
       }
     }
   }
@@ -401,9 +400,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
     if (!_bridge.isInitialized) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('引擎初始化失败（${_bridge.kind.label}）')),
-        );
+        notify(context, '引擎初始化失败（${_bridge.kind.label}）');
       }
       return;
     }
@@ -481,9 +478,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     } catch (error) {
       Log.error('[Player] 项目资源挂载失败: $error');
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('项目资源挂载失败: $error')));
+        notify(context, '项目资源挂载失败: $error');
       }
       return;
     }
@@ -549,9 +544,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     if (!mounted || _closing) return;
     if (!loaded) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('项目加载失败')));
+        notify(context, '项目加载失败');
       }
       return;
     }
@@ -1002,9 +995,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _gameLoopStarted = false;
     if (!mounted || _closing) return;
     _gameTicker.stop();
-    ScaffoldMessenger.maybeOf(
-      context,
-    )?.showSnackBar(SnackBar(content: Text('画面更新失败\n$error')));
+    notify(context, '画面更新失败\n$error');
   }
 
   int _nextFrameDeltaMs() {
