@@ -144,6 +144,7 @@ final class KatzeGameHost {
     this._translation,
     this._mediaLibrary,
     this._releaseModelHost,
+    this._projectedHostLibrary,
     this._scriptListener,
     this._mount,
     this._session,
@@ -175,10 +176,12 @@ final class KatzeGameHost {
     var session = 0;
     DynamicLibrary? media;
     void Function()? models;
+    DynamicLibrary? projectedHost;
     NativeCallable<_ScriptMessage>? scriptListener;
     try {
       media = _attachMovieHost(host, context);
       models = _attachModelHost(host, context, encoding);
+      projectedHost = _attachProjectedHost(library, context);
       const enableLogs = 'katze_game_enable_script_messages';
       if (onScriptMessage != null &&
           host.providesSymbol(enableLogs) &&
@@ -203,6 +206,7 @@ final class KatzeGameHost {
         ),
         media,
         models,
+        projectedHost,
         scriptListener,
         context,
         session,
@@ -216,7 +220,11 @@ final class KatzeGameHost {
         _releaseMount(host, context);
       } finally {
         media?.close();
-        models?.call();
+        try {
+          models?.call();
+        } finally {
+          projectedHost?.close();
+        }
       }
       rethrow;
     }
@@ -227,6 +235,7 @@ final class KatzeGameHost {
   final NativeTextTranslation? _translation;
   final DynamicLibrary? _mediaLibrary;
   final void Function()? _releaseModelHost;
+  final DynamicLibrary? _projectedHostLibrary;
   final NativeCallable<_ScriptMessage>? _scriptListener;
   static const _drainScriptMessagesSymbol = 'katze_game_drain_script_messages';
   final Pointer<KatzeCreateInfo> _mount;
@@ -664,8 +673,49 @@ final class KatzeGameHost {
         _releaseMount(_host, _mount);
       } finally {
         _mediaLibrary?.close();
-        _releaseModelHost?.call();
+        try {
+          _releaseModelHost?.call();
+        } finally {
+          _projectedHostLibrary?.close();
+        }
       }
+    }
+  }
+
+  static DynamicLibrary? _attachProjectedHost(
+    DynamicLibrary engine,
+    Pointer<KatzeCreateInfo> mount,
+  ) {
+    const setter = 'katze_game_set_projected_host_v1';
+    if (!Platform.isMacOS || !engine.providesSymbol(setter)) return null;
+    final DynamicLibrary core;
+    try {
+      core = openEngineCoreLibrary();
+    } on StateError {
+      return null;
+    }
+    const getter = 'art3m1s_projected_host_v1';
+    if (!core.providesSymbol(getter)) {
+      core.close();
+      return null;
+    }
+    try {
+      final provide = core
+          .lookupFunction<Pointer<Void> Function(), Pointer<Void> Function()>(
+            getter,
+          );
+      final attach = engine
+          .lookupFunction<
+            Int32 Function(Pointer<KatzeCreateInfo>, Pointer<Void>),
+            int Function(Pointer<KatzeCreateInfo>, Pointer<Void>)
+          >(setter);
+      if (attach(mount, provide()) != 0) {
+        throw StateError('Cannot attach the shared projected frame Host');
+      }
+      return core;
+    } catch (_) {
+      core.close();
+      rethrow;
     }
   }
 
