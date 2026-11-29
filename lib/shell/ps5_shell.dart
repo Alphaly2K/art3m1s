@@ -941,9 +941,6 @@ class _Ps5LibraryPage extends ConsumerStatefulWidget {
 }
 
 class _Ps5LibraryPageState extends ConsumerState<_Ps5LibraryPage> {
-  static const double _carouselSlotExtent = 158;
-  static const double _carouselFocusX = 152;
-  static const double _carouselTileSize = 156;
   static const double _selectedTileScale = 1.22;
 
   final FocusNode _carouselFocusNode = FocusNode(
@@ -1149,6 +1146,10 @@ class _Ps5LibraryPageState extends ConsumerState<_Ps5LibraryPage> {
     final addSelected = _selectedIndex == games.length;
     final selected = games[addSelected ? games.length - 1 : _selectedIndex];
     final actions = LibraryActions(context, ref);
+    final tileSize = MediaQuery.sizeOf(context).height < 680 ? 156.0 : 184.0;
+    final selectedTileSize = tileSize * _selectedTileScale;
+    final carouselFocusX = 56 + selectedTileSize / 2;
+    final carouselSlotExtent = tileSize + 2;
 
     return Focus(
       canRequestFocus: false,
@@ -1257,7 +1258,7 @@ class _Ps5LibraryPageState extends ConsumerState<_Ps5LibraryPage> {
               children: [
                 const SizedBox(height: 96),
                 SizedBox(
-                  height: 216,
+                  height: selectedTileSize.ceilToDouble() + 25,
                   child: ExcludeFocus(
                     excluding: _contentMode,
                     child: AnimatedOpacity(
@@ -1273,14 +1274,10 @@ class _Ps5LibraryPageState extends ConsumerState<_Ps5LibraryPage> {
                               _handleCarouselKey(node, event, games, actions),
                           child: LayoutBuilder(
                             builder: (context, constraints) {
-                              final selectedExpansion =
-                                  _carouselTileSize * (_selectedTileScale - 1);
-                              final sideShift = selectedExpansion / 2 + 6;
+                              final sideShift =
+                                  (selectedTileSize - tileSize) / 2 + 6;
                               const top = 14.0;
-                              final labelTop =
-                                  top +
-                                  _carouselTileSize * _selectedTileScale -
-                                  26;
+                              final labelTop = top + selectedTileSize - 26;
                               return Stack(
                                 clipBehavior: Clip.hardEdge,
                                 children: [
@@ -1297,17 +1294,17 @@ class _Ps5LibraryPageState extends ConsumerState<_Ps5LibraryPage> {
                                       curve: Curves.easeOutBack,
                                       top: top,
                                       left:
-                                          _carouselFocusX +
+                                          carouselFocusX +
                                           (index - _selectedIndex) *
-                                              _carouselSlotExtent +
+                                              carouselSlotExtent +
                                           (index == _selectedIndex
                                               ? 0
                                               : index < _selectedIndex
                                               ? -sideShift
                                               : sideShift) -
-                                          _carouselTileSize / 2,
-                                      width: _carouselTileSize,
-                                      height: _carouselTileSize,
+                                          tileSize / 2,
+                                      width: tileSize,
+                                      height: tileSize,
                                       child: index == games.length
                                           ? _AddGameTile(
                                               selected: index == _selectedIndex,
@@ -1348,10 +1345,8 @@ class _Ps5LibraryPageState extends ConsumerState<_Ps5LibraryPage> {
                                     duration: const Duration(milliseconds: 360),
                                     curve: Curves.easeOutBack,
                                     left:
-                                        _carouselFocusX +
-                                        _carouselTileSize *
-                                            _selectedTileScale /
-                                            2 +
+                                        carouselFocusX +
+                                        selectedTileSize / 2 +
                                         18,
                                     right: 34,
                                     top: labelTop,
@@ -2710,18 +2705,15 @@ class _AddGameTile extends StatelessWidget {
             }
             onTap();
           },
-          child: SizedBox.square(
-            dimension: _Ps5LibraryPageState._carouselTileSize,
-            child: Ps5FocusFrame(
-              selected: active,
-              child: Material(
-                color: Ps5Colors.backgroundRaised.withValues(alpha: 0.66),
-                child: Center(
-                  child: Icon(
-                    Icons.add_rounded,
-                    size: 42,
-                    color: active ? Ps5Colors.accent : Ps5Colors.textMuted,
-                  ),
+          child: Ps5FocusFrame(
+            selected: active,
+            child: Material(
+              color: Ps5Colors.backgroundRaised.withValues(alpha: 0.66),
+              child: Center(
+                child: Icon(
+                  Icons.add_rounded,
+                  size: 42,
+                  color: active ? Ps5Colors.accent : Ps5Colors.textMuted,
                 ),
               ),
             ),
@@ -2767,12 +2759,9 @@ class _GameTile extends StatelessWidget {
             }
             onTap();
           },
-          child: SizedBox.square(
-            dimension: _Ps5LibraryPageState._carouselTileSize,
-            child: Ps5FocusFrame(
-              selected: active,
-              child: _CoverArt(entry: entry),
-            ),
+          child: Ps5FocusFrame(
+            selected: active,
+            child: _CoverArt(entry: entry),
           ),
         ),
       ),
