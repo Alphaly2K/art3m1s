@@ -8,7 +8,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../../services/logger.dart';
 import '../../engine_runtime.dart';
-import '../audio_decode_utils.dart';
+import '../../shared/audio_decode_utils.dart';
 import 'file_provider.dart';
 import 'v2_sdk/artemis_flutter_session.dart';
 

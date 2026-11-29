@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:art3m1s/engine/engine_runtime_factory.dart';
-import 'package:art3m1s/engine/backends/art3m1s_engine_runtime.dart';
+import 'package:art3m1s/engine/backends/artemis/art3m1s_engine_runtime.dart';
 import 'package:art3m1s/models/game_engine.dart';
 import 'package:art3m1s/services/logger.dart';
 import 'package:flutter_test/flutter_test.dart';

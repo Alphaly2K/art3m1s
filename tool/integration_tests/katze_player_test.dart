@@ -1,7 +1,7 @@
 import 'dart:ffi';
 import 'dart:io';
 
-import 'package:art3m1s/engine/backends/katze_engine_runtime.dart';
+import 'package:art3m1s/engine/backends/katze/katze_engine_runtime.dart';
 import 'package:art3m1s/engine/engine_runtime.dart';
 import 'package:art3m1s/engine/engine_runtime_factory.dart';
 import 'package:art3m1s/models/game_engine.dart';

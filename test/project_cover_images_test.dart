@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import 'package:art3m1s/adaptive/project_cover_picker.dart';
 import 'package:art3m1s/adaptive/ps5_chrome.dart';
 import 'package:art3m1s/models/game_engine.dart';
-import 'package:art3m1s/services/project_cover_images.dart';
+import 'package:art3m1s/engine/assets/project_cover_images.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';

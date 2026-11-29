@@ -7,12 +7,12 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:flutter/services.dart' show MethodCall;
 
-import '../../models/game_engine.dart';
-import '../../models/input_gate.dart';
-import '../../services/logger.dart';
-import '../engine_runtime.dart';
-import '../native_library.dart';
-import '../shared_texture_session.dart';
+import '../../../models/game_engine.dart';
+import '../../../models/input_gate.dart';
+import '../../../services/logger.dart';
+import '../../engine_runtime.dart';
+import '../../shared/native_library.dart';
+import '../../shared/shared_texture_session.dart';
 
 typedef _Stat =
     Int32 Function(

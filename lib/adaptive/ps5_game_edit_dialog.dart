@@ -10,7 +10,7 @@ import '../models/input_gate.dart';
 import '../models/render_backend.dart';
 import '../screens/translation_font_picker.dart';
 import '../services/app_info.dart';
-import '../services/project_cover_images.dart';
+import '../engine/assets/project_cover_images.dart';
 import '../widgets/ps5_file_picker.dart';
 import 'project_cover_picker.dart';
 import 'ps5_chrome.dart';

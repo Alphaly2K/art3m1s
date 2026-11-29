@@ -22,7 +22,7 @@ import '../services/app_data_paths.dart';
 import '../services/game_importer.dart';
 import '../services/logger.dart';
 import '../services/game_manifest.dart';
-import '../services/project_cover_images.dart';
+import '../engine/assets/project_cover_images.dart';
 import '../services/vndb_service.dart';
 import '../widgets/ps5_file_picker.dart';
 

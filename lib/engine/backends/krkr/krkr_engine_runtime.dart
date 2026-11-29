@@ -7,15 +7,15 @@ import 'package:flutter/animation.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-import '../../models/game_engine.dart';
-import '../../models/input_gate.dart';
-import '../../services/logger.dart';
-import '../../services/profiler_snapshot.dart';
-import '../../services/text_translation_service.dart';
-import '../engine_runtime.dart';
-import '../shared_texture_session.dart';
-import '../native_library.dart';
-import 'krkr/core_krkr_api.dart';
+import '../../../models/game_engine.dart';
+import '../../../models/input_gate.dart';
+import '../../../services/logger.dart';
+import '../../../services/profiler_snapshot.dart';
+import '../../../services/text_translation_service.dart';
+import '../../engine_runtime.dart';
+import '../../shared/shared_texture_session.dart';
+import '../../shared/native_library.dart';
+import 'core_krkr_api.dart';
 
 /// KRKRSDL3 adapter exposed through art3m1s-core's public KRKR ABI.
 ///
@@ -551,8 +551,9 @@ class KrkrEngineRuntime implements EngineRuntime {
           '$newPath/${file.path.substring(legacy.path.length + 1)}',
         );
         if (FileSystemEntity.typeSync(target.path, followLinks: false) !=
-            FileSystemEntityType.notFound)
+            FileSystemEntityType.notFound) {
           continue;
+        }
         target.parent.createSync(recursive: true);
         file.copySync(target.path);
       }

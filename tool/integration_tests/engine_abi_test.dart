@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:art3m1s/engine/native_library.dart';
+import 'package:art3m1s/engine/shared/native_library.dart';
 import 'package:art3m1s/engine/backends/krkr/core_krkr_api.dart';
 import 'package:art3m1s/engine/backends/siglus/core_siglus_api.dart';
 import 'package:flutter_test/flutter_test.dart';

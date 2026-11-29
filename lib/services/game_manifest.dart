@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import '../engine/engine_archive.dart';
+import '../engine/assets/engine_archive.dart';
 import '../models/game_engine.dart';
 import '../models/game_entry.dart';
 import '../models/input_gate.dart';

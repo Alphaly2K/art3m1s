@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../controllers/ps5_input.dart';
-import '../services/project_cover_images.dart';
+import '../engine/assets/project_cover_images.dart';
 import 'ps5_chrome.dart';
 
 Future<Uint8List?> showProjectCoverPicker(

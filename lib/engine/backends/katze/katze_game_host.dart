@@ -7,8 +7,8 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 
 import '../../../services/logger.dart';
-import '../../native_library.dart';
-import '../../native_text_translation.dart';
+import '../../shared/native_library.dart';
+import '../../shared/native_text_translation.dart';
 import 'core_katze_api.dart';
 
 typedef _Mount =

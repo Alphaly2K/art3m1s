@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:art3m1s/engine/backends/artemis_v2_engine_runtime.dart';
+import 'package:art3m1s/engine/backends/artemis/artemis_v2_engine_runtime.dart';
 import 'package:art3m1s/engine/engine_runtime_factory.dart';
 import 'package:art3m1s/models/game_engine.dart';
 import 'package:flutter/rendering.dart';

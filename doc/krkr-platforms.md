@@ -2,7 +2,7 @@
 
 `--krkr` 构建真实 KRKRSDL3 runtime；普通构建可能仅含不可运行的
 `native-bootstrap` ABI 占位库。构建前准备与
-`art3m1s-core/crates/art3m1s-krkr/UPSTREAM.md` 一致的上游源码、构建仓库和
+`art3m1s-core/crates/engines/art3m1s-krkr/UPSTREAM.md` 一致的上游源码、构建仓库和
 vcpkg 依赖，并设置：
 
 ```sh

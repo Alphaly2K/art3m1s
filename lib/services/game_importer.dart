@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../engine/backends/siglus/core_siglus_api.dart';
-import '../engine/native_library.dart';
+import '../engine/shared/native_library.dart';
 import '../models/game_engine.dart';
 import 'logger.dart';
 

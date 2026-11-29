@@ -8,20 +8,20 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show PlatformException;
 
-import '../../models/game_engine.dart';
-import '../../models/input_gate.dart';
-import '../../models/render_output.dart';
-import '../../services/logger.dart';
-import '../../services/script_http_client.dart';
-import '../../services/text_translation_service.dart';
-import '../engine_runtime.dart';
-import 'art3m1s/environment_patch.dart';
-import 'art3m1s/media_bridge.dart';
-import 'art3m1s/project_save_root.dart';
-import 'art3m1s/project_vfs.dart';
-import 'art3m1s/v2_sdk/artemis_file_service.dart';
-import 'art3m1s/v2_sdk/artemis_flutter_session.dart';
-import 'art3m1s/v2_sdk/artemis_hlsl_compiler.dart';
+import '../../../models/game_engine.dart';
+import '../../../models/input_gate.dart';
+import '../../../models/render_output.dart';
+import '../../../services/logger.dart';
+import '../../../services/script_http_client.dart';
+import '../../../services/text_translation_service.dart';
+import '../../engine_runtime.dart';
+import 'environment_patch.dart';
+import 'media_bridge.dart';
+import 'project_save_root.dart';
+import 'project_vfs.dart';
+import 'v2_sdk/artemis_file_service.dart';
+import 'v2_sdk/artemis_flutter_session.dart';
+import 'v2_sdk/artemis_hlsl_compiler.dart';
 
 typedef _Pixels = ({int width, int height, Uint8List rgba});
 

@@ -9,7 +9,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../../services/logger.dart';
 import '../../engine_runtime.dart';
-import '../audio_decode_utils.dart';
+import '../../shared/audio_decode_utils.dart';
 
 /// RFVP host-side playback.
 ///

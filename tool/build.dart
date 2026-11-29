@@ -696,7 +696,7 @@ void _checkArtemisV2Bindings(Directory project, Directory core) {
     for (final entry in nativeCopies.entries)
       'macos/Runner/ArtemisV2/${entry.key}': '${entry.value}/${entry.key}',
     for (final entry in dartCopies.entries)
-      'lib/engine/backends/art3m1s/v2_sdk/${entry.key}':
+      'lib/engine/backends/artemis/v2_sdk/${entry.key}':
           '${entry.value}/${entry.key}',
   };
   for (final MapEntry(key: destination, value: source) in copies.entries) {
@@ -893,8 +893,8 @@ Future<void> _bundleKrkrMacos(
   File(
     '$upstreamSource/LICENSE',
   ).copySync('${resourceDir.path}/LICENSE-KRKRSDL3.txt');
-  File(
-    '${core.path}/crates/art3m1s-krkr/THIRD_PARTY_NOTICES.md',
+  _krkrThirdPartyNotices(
+    core,
   ).copySync('${resourceDir.path}/THIRD_PARTY_NOTICES.md');
   _bundleKrkrLicenses(
     core,
@@ -1237,8 +1237,8 @@ void _bundleKrkrDesktop(
   File(
     '$source/LICENSE',
   ).copySync('${(resourceRoot ?? bundle).path}/LICENSE-KRKRSDL3.txt');
-  File(
-    '${core.path}/crates/art3m1s-krkr/THIRD_PARTY_NOTICES.md',
+  _krkrThirdPartyNotices(
+    core,
   ).copySync('${(resourceRoot ?? bundle).path}/THIRD_PARTY_NOTICES.md');
   _bundleKrkrLicenses(
     core,
@@ -1273,6 +1273,12 @@ void _bundleConfiguredFfmpeg(Directory destination, {bool windows = false}) {
   );
 }
 
+File _krkrThirdPartyNotices(Directory core) {
+  const notice = 'art3m1s-krkr/THIRD_PARTY_NOTICES.md';
+  final moved = File('${core.path}/crates/engines/$notice');
+  return moved.existsSync() ? moved : File('${core.path}/crates/$notice');
+}
+
 void _bundleKrkrLicenses(Directory core, File host, Directory destination) {
   final cache = File('${host.parent.path}/CMakeCache.txt').readAsStringSync();
   final triplet = RegExp(
@@ -1286,8 +1292,8 @@ void _bundleKrkrLicenses(Directory core, File host, Directory destination) {
   File(
     '${Platform.environment['KRKRSDL3_SOURCE_DIR']!}/LICENSE',
   ).copySync('${destination.path}/KRKRSDL3.txt');
-  File(
-    '${core.path}/crates/art3m1s-krkr/THIRD_PARTY_NOTICES.md',
+  _krkrThirdPartyNotices(
+    core,
   ).copySync('${destination.path}/THIRD_PARTY_NOTICES.md');
   for (final package in share.listSync().whereType<Directory>()) {
     final copyright = File('${package.path}/copyright');

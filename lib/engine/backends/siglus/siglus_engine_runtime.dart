@@ -6,15 +6,15 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 
-import '../../models/game_engine.dart';
-import '../../models/input_gate.dart';
-import '../../services/logger.dart';
-import '../../services/text_translation_service.dart';
-import '../engine_runtime.dart';
-import '../shared_texture_session.dart';
-import '../native_library.dart';
-import '../native_text_translation.dart';
-import 'siglus/core_siglus_api.dart';
+import '../../../models/game_engine.dart';
+import '../../../models/input_gate.dart';
+import '../../../services/logger.dart';
+import '../../../services/text_translation_service.dart';
+import '../../engine_runtime.dart';
+import '../../shared/shared_texture_session.dart';
+import '../../shared/native_library.dart';
+import '../../shared/native_text_translation.dart';
+import 'core_siglus_api.dart';
 
 /// Siglus VM with the common art3m1s-render GPU backend. The VM is confined
 /// to the same Dart isolate/native thread from creation through destruction.

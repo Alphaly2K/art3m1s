@@ -105,8 +105,9 @@ List<ProjectCoverImage> _pacImages(
         if (size <= 0 ||
             size > _maxImageBytes ||
             offset < dataStart ||
-            offset + size > length)
+            offset + size > length) {
           continue;
+        }
         final lower = name.toLowerCase();
         var native = lower.endsWith('.pgd') || lower.endsWith('.tga')
             ? _NativeImageFormat.pal
@@ -213,12 +214,14 @@ Iterable<(String, Uint8List)> _xp3Chunks(Uint8List bytes) sync* {
   final header = ByteData.sublistView(bytes);
   var position = 0;
   while (position < bytes.length) {
-    if (bytes.length - position < 12)
+    if (bytes.length - position < 12) {
       throw const FormatException('Truncated XP3 chunk');
+    }
     final size = header.getUint64(position + 4, Endian.little);
     final start = position + 12;
-    if (size < 0 || size > bytes.length - start)
+    if (size < 0 || size > bytes.length - start) {
       throw const FormatException('Invalid XP3 chunk size');
+    }
     yield (
       String.fromCharCodes(bytes, position, position + 4),
       Uint8List.sublistView(bytes, start, start + size),
@@ -245,14 +248,16 @@ void _readXp3Index(
     if (entryInfo == null ||
         entryInfo.length < 22 ||
         segmentTable == null ||
-        segmentTable.length % 28 != 0)
+        segmentTable.length % 28 != 0) {
       continue;
+    }
     final info = ByteData.sublistView(entryInfo);
     if (info.getUint32(0, Endian.little) & 0x80000000 != 0) continue;
     final size = info.getUint64(4, Endian.little);
     final count = info.getUint16(20, Endian.little);
-    if (size <= 0 || size > _maxImageBytes || 22 + 2 * count > entryInfo.length)
+    if (size <= 0 || size > _maxImageBytes || 22 + 2 * count > entryInfo.length) {
       continue;
+    }
     final name = ProjectVfs.normalizeRelativePath(
       String.fromCharCodes([
         for (var i = 0; i < count; i++)
@@ -279,8 +284,9 @@ void _readXp3Index(
           packed <= 0 ||
           packed > length - offset ||
           packed > _maxImageBytes - totalPacked ||
-          (method == 0 && packed != unpacked))
+          (method == 0 && packed != unpacked)) {
         break;
+      }
       total += unpacked;
       totalPacked += packed;
       segments.add(_Segment(offset, packed, unpacked, method == 1));
@@ -306,8 +312,9 @@ Uint8List _inflate(Uint8List bytes, int expected) {
   );
   decoder.add(bytes);
   decoder.close();
-  if (output.length != expected)
+  if (output.length != expected) {
     throw const FormatException('Unexpected decompressed size');
+  }
   return output.bytes;
 }
 
@@ -319,8 +326,9 @@ class _BoundedOutput implements Sink<List<int>> {
 
   @override
   void add(List<int> data) {
-    if (data.length > bytes.length - length)
+    if (data.length > bytes.length - length) {
       throw const FormatException('Decompressed data exceeds size');
+    }
     bytes.setRange(length, length + data.length, data);
     length += data.length;
   }
@@ -383,8 +391,9 @@ List<ProjectCoverImage> _rfvpImages(String path, String displayName) {
       if (offset < indexEnd ||
           size < 4 ||
           size > _maxImageBytes ||
-          offset + size > fileSize)
+          offset + size > fileSize) {
         continue;
+      }
       final name = ProjectVfs.normalizeRelativePath(
         decodedNames[nameOffset] ?? '',
       );
@@ -458,8 +467,9 @@ Uint8List? _readPalBase(ProjectCoverImage image, String resource) {
         root,
         matches: matches,
       )) {
-        if (entry.filePath == image.filePath && entry.name == image.name)
+        if (entry.filePath == image.filePath && entry.name == image.name) {
           continue;
+        }
         final bytes = _readImage(entry);
         if (bytes != null) return bytes;
       }

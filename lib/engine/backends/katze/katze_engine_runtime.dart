@@ -5,16 +5,16 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ValueNotifier;
 
-import '../../models/game_engine.dart';
-import '../../models/game_entry.dart';
-import '../../models/input_gate.dart';
-import '../../services/game_manifest.dart';
-import '../../services/logger.dart';
-import '../../services/text_translation_service.dart';
-import '../engine_runtime.dart';
-import '../native_library.dart';
-import '../shared_texture_session.dart';
-import 'katze/katze_game_host.dart';
+import '../../../models/game_engine.dart';
+import '../../../models/game_entry.dart';
+import '../../../models/input_gate.dart';
+import '../../../services/game_manifest.dart';
+import '../../../services/logger.dart';
+import '../../../services/text_translation_service.dart';
+import '../../engine_runtime.dart';
+import '../../shared/native_library.dart';
+import '../../shared/shared_texture_session.dart';
+import 'katze_game_host.dart';
 
 final class KatzeEngineRuntime extends UnsupportedEngineRuntime
     implements AsyncTextureRuntime, AsyncPixelRuntime {

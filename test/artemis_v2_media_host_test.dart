@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:art3m1s/engine/backends/art3m1s/media_bridge.dart';
-import 'package:art3m1s/engine/backends/art3m1s/v2_sdk/artemis_flutter_session.dart';
+import 'package:art3m1s/engine/backends/artemis/media_bridge.dart';
+import 'package:art3m1s/engine/backends/artemis/v2_sdk/artemis_flutter_session.dart';
 import 'package:art3m1s/engine/engine_runtime.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';

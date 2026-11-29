@@ -5,9 +5,9 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:art3m1s/engine/backends/art3m1s/project_vfs.dart';
-import 'package:art3m1s/engine/backends/art3m1s_engine_runtime.dart';
-import 'package:art3m1s/engine/backends/artemis_v2_engine_runtime.dart';
+import 'package:art3m1s/engine/backends/artemis/project_vfs.dart';
+import 'package:art3m1s/engine/backends/artemis/art3m1s_engine_runtime.dart';
+import 'package:art3m1s/engine/backends/artemis/artemis_v2_engine_runtime.dart';
 import 'package:art3m1s/engine/engine_runtime.dart';
 import 'package:art3m1s/engine/engine_runtime_factory.dart';
 import 'package:art3m1s/models/game_engine.dart';

@@ -13,7 +13,7 @@ import '../models/game_edit_data.dart';
 import '../models/input_gate.dart';
 import '../models/render_backend.dart';
 import '../screens/translation_font_picker.dart';
-import '../services/project_cover_images.dart';
+import '../engine/assets/project_cover_images.dart';
 import '../widgets/inset_scrollbar.dart';
 import 'miuix_chrome.dart';
 import 'project_cover_picker.dart';

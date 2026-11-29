@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:art3m1s/engine/backends/katze_engine_runtime.dart';
+import 'package:art3m1s/engine/backends/katze/katze_engine_runtime.dart';
 import 'package:art3m1s/services/logger.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';

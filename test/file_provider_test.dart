@@ -2,10 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:art3m1s/engine/backends/art3m1s/file_provider.dart';
-import 'package:art3m1s/engine/backends/art3m1s/project_asset_store.dart';
-import 'package:art3m1s/engine/backends/art3m1s/project_vfs.dart';
-import 'package:art3m1s/engine/backends/art3m1s/v2_sdk/artemis_file_service.dart';
+import 'package:art3m1s/engine/backends/artemis/file_provider.dart';
+import 'package:art3m1s/engine/backends/artemis/project_asset_store.dart';
+import 'package:art3m1s/engine/backends/artemis/project_vfs.dart';
+import 'package:art3m1s/engine/backends/artemis/v2_sdk/artemis_file_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// 最小 PF6 归档，用于验证解包目录与分卷的叠加优先级。

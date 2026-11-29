@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
-import '../models/game_engine.dart';
-import 'backends/art3m1s_engine_runtime.dart';
+import '../../models/game_engine.dart';
+import '../backends/artemis/art3m1s_engine_runtime.dart';
 
 /// Engine-neutral access to archive-backed projects.
 ///

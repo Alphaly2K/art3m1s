@@ -6,11 +6,11 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
-import '../engine/backends/art3m1s/pfs_bridge.dart';
-import '../engine/backends/art3m1s/project_charset.dart';
-import '../engine/backends/art3m1s/project_vfs.dart';
-import '../engine/native_library.dart';
-import '../models/game_engine.dart';
+import '../backends/artemis/pfs_bridge.dart';
+import '../backends/artemis/project_charset.dart';
+import '../backends/artemis/project_vfs.dart';
+import '../shared/native_library.dart';
+import '../../models/game_engine.dart';
 
 part 'project_cover_archives.dart';
 part 'project_cover_native.dart';

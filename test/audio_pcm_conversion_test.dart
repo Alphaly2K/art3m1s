@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:art3m1s/engine/backends/audio_decode_utils.dart';
+import 'package:art3m1s/engine/shared/audio_decode_utils.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

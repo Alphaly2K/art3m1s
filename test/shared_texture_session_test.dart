@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:art3m1s/engine/shared_texture_session.dart';
+import 'package:art3m1s/engine/shared/shared_texture_session.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
