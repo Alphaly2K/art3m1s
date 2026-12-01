@@ -433,6 +433,8 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
     if (_acceptsInput) _api!.pointerMove?.call(_runtime, x, y);
   }
 
+  void leaveStage() => feedMouse(-1, -1);
+
   @override
   void feedClick() {
     if (_inputGate.mouseButtons && _acceptsInput) {

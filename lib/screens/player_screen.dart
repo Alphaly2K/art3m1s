@@ -1636,6 +1636,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       valueListenable: _bridge.cursorHidden,
       builder: (context, cursorHidden, child) => MouseRegion(
         cursor: cursorHidden ? SystemMouseCursors.none : MouseCursor.defer,
+        onExit: _bridge is RnscripterEngineRuntime
+            ? (_) => _bridge.leaveStage()
+            : null,
         child: child,
       ),
       child: _buildGameView(),
@@ -1948,6 +1951,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     if (event.kind == PointerDeviceKind.mouse ||
         event.kind == PointerDeviceKind.trackpad) {
       _bridge.notifyMouseActivity();
+      if (_bridge is RnscripterEngineRuntime &&
+          !Rect.fromLTWH(
+            ox,
+            oy,
+            _stageW * scale,
+            _stageH * scale,
+          ).contains(event.localPosition)) {
+        _bridge.leaveStage();
+        return;
+      }
     }
     final point = _stagePoint(event.localPosition, ox, oy, scale);
     _touchpadPointer.setPosition(point);
