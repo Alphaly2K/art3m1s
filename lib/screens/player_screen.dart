@@ -139,7 +139,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   int _stageH = 720;
   final FocusNode _gameFocusNode = FocusNode(debugLabel: 'game-input');
   final Set<int> _mouseButtonsDown = <int>{};
-  final Set<int> _renpyCancelledButtons = {};
+  final Set<int> _cancelledPointerButtons = {};
   final Set<PhysicalKeyboardKey> _renpyHeldKeys = {};
   final Set<int> _activePointers = {};
 
@@ -1951,9 +1951,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   }
 
   void _emitForwardedWheelKey(int vk) {
-    // RFVP 核心有原生滚轮事件，直接按行脉冲透传；Artemis 仍走 136/137 键码。
     if (_bridge.kind == GameEngineKind.rfvp ||
-        _bridge.kind == GameEngineKind.renpy) {
+        _bridge.kind == GameEngineKind.renpy ||
+        _bridge.kind == GameEngineKind.rnscripter) {
       _bridge.feedWheel(0, vk == WheelInputQueue.wheelUpKey ? 1 : -1);
       return;
     }
@@ -1967,17 +1967,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       if ((buttons & kSecondaryMouseButton) != 0) 2,
       if ((buttons & kMiddleMouseButton) != 0) 3,
     };
-    if (_bridge is RenpyEngineRuntime) {
+    if (_bridge is RenpyEngineRuntime || _bridge is RnscripterEngineRuntime) {
       if (newPress) {
-        _renpyCancelledButtons.clear();
+        _cancelledPointerButtons.clear();
       } else {
-        _renpyCancelledButtons.retainAll(pressed);
+        _cancelledPointerButtons.retainAll(pressed);
       }
       if (!_canRunGame) {
-        _renpyCancelledButtons.addAll(pressed);
+        _cancelledPointerButtons.addAll(pressed);
         return;
       }
-      pressed.removeAll(_renpyCancelledButtons);
+      pressed.removeAll(_cancelledPointerButtons);
     }
     for (final button in pressed.difference(_mouseButtonsDown)) {
       _bridge.feedMouseButton(button, true);
@@ -1991,9 +1991,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   }
 
   void _releasePointerButtons({bool suspending = false}) {
-    if (suspending && _bridge is RenpyEngineRuntime) {
-      // Ren’Py cancels the held buttons as part of suspension.
-      _renpyCancelledButtons.addAll(_mouseButtonsDown);
+    final bridge = _bridge;
+    if (bridge is RnscripterEngineRuntime) {
+      bridge.cancelPointerButtons();
+      _cancelledPointerButtons.addAll(_mouseButtonsDown);
+    } else if (suspending && bridge is RenpyEngineRuntime) {
+      // The child cancels held buttons when suspension takes effect.
+      _cancelledPointerButtons.addAll(_mouseButtonsDown);
     } else {
       for (final button in _mouseButtonsDown) {
         _bridge.feedMouseButton(button, false);

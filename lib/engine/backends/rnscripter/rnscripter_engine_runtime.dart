@@ -302,6 +302,7 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
     if (!_inputGate.mouseMove) return;
     _pointerX = x;
     _pointerY = y;
+    if (_acceptsInput) _api!.pointerMove?.call(_runtime, x, y);
   }
 
   @override
@@ -313,9 +314,28 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
 
   @override
   void feedMouseButton(int button, bool pressed) {
-    if (button != 1) return;
-    if (!pressed && _leftPressed) feedClick();
-    _leftPressed = pressed && _acceptsInput && _inputGate.mouseButtons;
+    if (!_acceptsInput || !_inputGate.mouseButtons) return;
+    final pointerButton = _api!.pointerButton;
+    if (pointerButton != null) {
+      pointerButton(_runtime, button, pressed, _pointerX, _pointerY);
+      return;
+    }
+    if (button == 1) {
+      if (!pressed && _leftPressed) feedClick();
+      _leftPressed = pressed;
+    }
+  }
+
+  @override
+  void feedWheel(double deltaX, double deltaY) {
+    if (_acceptsInput && _inputGate.wheelToKeys && deltaY != 0) {
+      _api!.wheel?.call(_runtime, deltaY > 0);
+    }
+  }
+
+  void cancelPointerButtons() {
+    _leftPressed = false;
+    if (_runtime != nullptr) _api!.cancelPointerButtons?.call(_runtime);
   }
 
   @override
@@ -393,6 +413,37 @@ class _RnscripterApi {
             Void Function(Pointer<Void>, Bool),
             void Function(Pointer<Void>, bool)
           >('arns_set_paused') {
+    const move = 'arns_pointer_move';
+    const button = 'arns_pointer_button';
+    const cancel = 'arns_cancel_pointer_buttons';
+    const scroll = 'arns_wheel';
+    wheel = library.providesSymbol(scroll)
+        ? library.lookupFunction<
+            Void Function(Pointer<Void>, Bool),
+            void Function(Pointer<Void>, bool)
+          >(scroll)
+        : null;
+    pointerMove = library.providesSymbol(move)
+        ? library.lookupFunction<
+            Void Function(Pointer<Void>, Int32, Int32),
+            void Function(Pointer<Void>, int, int)
+          >(move)
+        : null;
+    if (library.providesSymbol(button) && library.providesSymbol(cancel)) {
+      pointerButton = library
+          .lookupFunction<
+            Void Function(Pointer<Void>, Uint32, Bool, Int32, Int32),
+            void Function(Pointer<Void>, int, bool, int, int)
+          >(button);
+      cancelPointerButtons = library
+          .lookupFunction<
+            Void Function(Pointer<Void>),
+            void Function(Pointer<Void>)
+          >(cancel);
+    } else {
+      pointerButton = null;
+      cancelPointerButtons = null;
+    }
     const enable = 'arns_set_online_translation';
     const request = 'arns_take_translation_request';
     if (library.providesSymbol(enable) && library.providesSymbol(request)) {
@@ -417,6 +468,10 @@ class _RnscripterApi {
   final int Function(Pointer<Void>) width, height;
   final int Function(Pointer<Void>, int) tick;
   final void Function(Pointer<Void>, int, int) click;
+  late final void Function(Pointer<Void>, int, int)? pointerMove;
+  late final void Function(Pointer<Void>, int, bool, int, int)? pointerButton;
+  late final void Function(Pointer<Void>)? cancelPointerButtons;
+  late final void Function(Pointer<Void>, bool)? wheel;
   final void Function(Pointer<Void>, int) key;
   final int Function(Pointer<Void>, Pointer<Uint8>, int) readRgba;
   final int Function(Pointer<Void>, Pointer<Utf8>) setTranslation;
