@@ -21,7 +21,7 @@ Art3m1s 是一个多引擎支持的视觉小说启动器，支持 Windows、Linu
 
 ## Ren’Py 游戏
 
-在桌面端将解压后的 Ren’Py 游戏目录加入资料库。macOS 可选择包含游戏 `.app` 的文件夹。发行版通过自带运行时打开独立窗口，沿用游戏的存档位置。源码工程启动时按提示选择兼容版本的 [Ren’Py SDK](https://www.renpy.org/latest.html) 目录。大屏幕资料库也可按 Ren’Py 分类和启动游戏。
+在普通模式或大屏幕模式的资料库里导入 Ren’Py 工程或解压后的发行版。首次在播放器内启动时，选择兼容的 [Ren’Py 8 SDK](https://www.renpy.org/latest.html) 根目录。已在 macOS 验证 SDK 8.6.2。未配置兼容 SDK 时，可选择用发行版自带的运行时打开独立窗口。
 
 ## 构建
 

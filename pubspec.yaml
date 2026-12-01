@@ -80,6 +80,7 @@ flutter:
     - assets/audio/ui_tick.wav
     - assets/audio/ui_confirm.wav
     - assets/audio/ui_back.wav
+    - assets/renpy/art3m1s_bridge.py
 
   # To add assets to your application, add an assets section, like this:
   # assets:

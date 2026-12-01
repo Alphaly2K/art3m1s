@@ -1,0 +1,312 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../../models/game_engine.dart';
+import '../../../models/input_gate.dart';
+import '../../../services/logger.dart';
+import '../../engine_runtime.dart';
+import 'renpy_frame_stream.dart';
+import 'renpy_launcher.dart';
+
+final class RenpyEngineRuntime extends UnsupportedEngineRuntime
+    implements EngineTextInput {
+  RenpyEngineRuntime() : super(GameEngineKind.renpy);
+
+  static const sdkPreferenceKey = 'renpy_sdk_path';
+  static const _bridgeAsset = 'assets/renpy/art3m1s_bridge.py';
+  final Stopwatch _clock = Stopwatch();
+  Process? _process;
+  Directory? _temporary;
+  String? _project;
+  RenpyFrame? _latestFrame;
+  Completer<void>? _startup;
+  bool _initialized = false;
+  bool _closed = false;
+  bool _exited = false;
+  Future<void>? _closing;
+  bool _framePending = false;
+  int _nextFrameAtMs = 0;
+  int _width = 0;
+  int _height = 0;
+  double _x = 0;
+  double _y = 0;
+  InputGatePolicy _inputGate = InputGatePolicy.full;
+
+  @override
+  bool get isInitialized => _initialized;
+  @override
+  int get stageWidth => _width;
+  @override
+  int get stageHeight => _height;
+
+  @override
+  Future<void> initialize() async {
+    _initialized = true;
+  }
+
+  @override
+  Future<Uint8List?> prepareProject({
+    required String projectPath,
+    required bool isArchive,
+    required bool environmentPatchEnabled,
+    required String platform,
+  }) async {
+    if (isArchive) throw ArgumentError('请选择 Ren’Py 游戏目录');
+    _project = projectPath;
+    return Uint8List(0);
+  }
+
+  @override
+  Future<bool> loadProjectBytes(
+    Uint8List iniContent, {
+    String platform = 'WINDOWS',
+  }) async {
+    final project = _project;
+    if (project == null || _closed) return false;
+    final preferences = await SharedPreferences.getInstance();
+    if (_closed) return false;
+    final temp = await Directory.systemTemp.createTemp('art3m1s-renpy-');
+    _temporary = temp;
+    try {
+      final script = File.fromUri(temp.uri.resolve('bridge.py'));
+      await script.writeAsString(await rootBundle.loadString(_bridgeAsset));
+      if (_closed) return false;
+      final process = await RenpyLauncher.startEmbedded(
+        project,
+        sdkPath: preferences.getString(sdkPreferenceKey),
+        bridgePath: script.path,
+      );
+      if (_closed) {
+        process.kill();
+        await process.exitCode;
+        return false;
+      }
+      _process = process;
+      process.stdin.done.ignore();
+      _startup = Completer<void>();
+      final frames = RenpyFrameStream((frame) {
+        _latestFrame = frame;
+        _framePending = false;
+        _startup?.complete();
+        _startup = null;
+      });
+      process.stdout.listen((chunk) {
+        if (_closed || _exited) return;
+        try {
+          frames.add(chunk);
+        } on FormatException catch (error) {
+          _fail(error);
+          process.kill();
+        }
+      }, onError: _fail);
+      var stderrTail = '';
+      process.stderr.transform(const Utf8Decoder(allowMalformed: true)).listen((
+        chunk,
+      ) {
+        stderrTail += chunk;
+        if (stderrTail.length > 4096) {
+          stderrTail = stderrTail.substring(stderrTail.length - 4096);
+        }
+      });
+      unawaited(
+        process.exitCode.then((code) {
+          if (code != 0 && !_closed) Log.warn('[Ren’Py] $code: $stderrTail');
+          _fail(StateError('Ren’Py 进程退出（$code）'));
+          unawaited(_removeTemporary());
+        }),
+      );
+      _clock.start();
+      _requestFrame();
+      await _startup!.future.timeout(
+        const Duration(seconds: 45),
+        onTimeout: () {
+          throw StateError('等待 Ren’Py 画面超时');
+        },
+      );
+      final frame = _latestFrame;
+      if (frame == null || _closed) return false;
+      _width = frame.width;
+      _height = frame.height;
+      return true;
+    } finally {
+      if (_process == null) await _removeTemporary();
+    }
+  }
+
+  void _fail(Object error) {
+    _exited = true;
+    _startup?.completeError(error);
+    _startup = null;
+  }
+
+  Future<void> _removeTemporary() async {
+    final temp = _temporary;
+    _temporary = null;
+    if (temp == null) return;
+    try {
+      await temp.delete(recursive: true);
+    } on FileSystemException catch (error) {
+      Log.warn('[Ren’Py] $error');
+    }
+  }
+
+  @override
+  void shutdown() => unawaited(close());
+
+  Future<void> close() => _closing ??= _stopProcess();
+
+  Future<void> _stopProcess() async {
+    _send(const {'type': 'quit'});
+    _closed = true;
+    _latestFrame = null;
+    final process = _process;
+    if (process == null) return;
+    try {
+      await process.exitCode.timeout(const Duration(seconds: 2));
+    } on TimeoutException {
+      process.kill();
+      try {
+        await process.exitCode.timeout(const Duration(seconds: 2));
+      } on TimeoutException {
+        process.kill(ProcessSignal.sigkill);
+      }
+    }
+  }
+
+  bool _send(Map<String, Object> message) {
+    final process = _process;
+    if (process == null || _closed || _exited) return false;
+    try {
+      process.stdin.writeln(jsonEncode(message));
+      return true;
+    } on StateError {
+      return false;
+    }
+  }
+
+  void _requestFrame() {
+    final now = _clock.elapsedMilliseconds;
+    if (_framePending || now < _nextFrameAtMs) return;
+    _framePending = _send(const {'type': 'frame'});
+    _nextFrameAtMs = now + 33;
+  }
+
+  @override
+  bool isExitRequested() => _exited;
+
+  @override
+  Uint8List? advanceAndRender(int deltaMs) {
+    final frame = _latestFrame;
+    _latestFrame = null;
+    _requestFrame();
+    if (frame == null) return null;
+    _width = frame.width;
+    _height = frame.height;
+    return frame.pixels;
+  }
+
+  @override
+  void configureInputGate(InputGatePolicy gate) => _inputGate = gate;
+
+  @override
+  void feedMouse(int x, int y) {
+    if (!_inputGate.mouseMove || _width == 0 || _height == 0) return;
+    _x = (x / _width).clamp(0.0, 1.0);
+    _y = (y / _height).clamp(0.0, 1.0);
+    _send({'type': 'move', 'x': _x, 'y': _y});
+  }
+
+  @override
+  void feedMouseButton(int button, bool pressed) {
+    if (!_inputGate.mouseButtons) return;
+    final sdlButton = switch (button) {
+      2 => 3,
+      3 => 2,
+      _ => button,
+    };
+    _send({
+      'type': 'button',
+      'button': sdlButton,
+      'down': pressed,
+      'x': _x,
+      'y': _y,
+    });
+  }
+
+  @override
+  void feedClick() {
+    feedMouseButton(1, true);
+    feedMouseButton(1, false);
+  }
+
+  @override
+  void feedTouch(int id, int phase, int x, int y) {
+    if (!_inputGate.touch || _width == 0 || _height == 0) return;
+    _x = (x / _width).clamp(0.0, 1.0);
+    _y = (y / _height).clamp(0.0, 1.0);
+    if (phase == 1) {
+      _send({'type': 'move', 'x': _x, 'y': _y});
+    } else {
+      _send({
+        'type': 'button',
+        'button': 1,
+        'down': phase == 0,
+        'x': _x,
+        'y': _y,
+      });
+    }
+  }
+
+  @override
+  void feedKey(int keyCode, bool pressed) =>
+      _key(_inputGate.filterKey(keyCode), pressed);
+
+  @override
+  void feedForwardedKey(int keyCode, bool pressed) =>
+      _key(_inputGate.filterForwardedKey(keyCode), pressed);
+
+  void _key(int? key, bool pressed) {
+    if (key == null) return;
+    final scancode = switch (key) {
+      >= 65 && <= 90 => key - 65 + 4,
+      >= 49 && <= 57 => key - 49 + 30,
+      >= 112 && <= 123 => key - 112 + 58,
+      48 => 39,
+      13 => 40,
+      27 => 41,
+      8 => 42,
+      9 => 43,
+      32 => 44,
+      33 => 75,
+      34 => 78,
+      39 => 79,
+      37 => 80,
+      40 => 81,
+      38 => 82,
+      17 => 224,
+      16 => 225,
+      18 => 226,
+      _ => null,
+    };
+    if (scancode != null) {
+      _send({'type': 'key', 'scancode': scancode, 'down': pressed});
+    }
+  }
+
+  @override
+  void feedWheel(double deltaX, double deltaY) {
+    if (_inputGate.wheelToKeys) {
+      _send({'type': 'wheel', 'x': deltaX.round(), 'y': deltaY.round()});
+    }
+  }
+
+  @override
+  bool feedText(String text) =>
+      _inputGate.keyboard &&
+      text.runes.every((rune) => rune >= 32 && rune != 127) &&
+      _send({'type': 'text', 'text': text});
+}

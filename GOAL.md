@@ -100,5 +100,5 @@ PFS、PAC、普通 XP3、RFVP BIN、CatSystem2 INT 和 Siglus 的散装 G00 通�
 
 ## Ren’Py 桌面接入
 
-- Flutter 资料库可导入 Ren’Py 源码工程和桌面发行版，并从普通与大屏幕入口启动。发行版使用自身运行时，源码工程使用用户选择的兼容 SDK。Ren’Py 管理游戏窗口、输入、画面、音频与存档。
-- macOS 已用测试程序核对 `.app` 启动和 SDK 命令参数。待用官方 SDK 核对样例游戏的标题与存读档，并实测 Windows 和 Linux 发行版。
+- 普通与大屏幕入口共用播放器。Ren’Py 使用本机 SDK 进程，播放器呈现它的画面并转发键鼠输入。大屏幕返回资料库时结束这次游戏会话。
+- macOS 上用官方 SDK 8.6.2 验证启动、画面、点击、键盘与退出，并从《The Question》标题进入第一段剧情。Windows、Linux 和不同 SDK 版本的兼容性仍待实测。

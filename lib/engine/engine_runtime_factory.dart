@@ -7,6 +7,7 @@ import 'backends/artemis/v2_caption_probe.dart';
 import 'backends/artemis/v2_sdk/artemis_flutter_session.dart';
 import 'backends/artemis/artemis_v2_engine_runtime.dart';
 import 'backends/krkr/krkr_engine_runtime.dart';
+import 'backends/renpy/renpy_engine_runtime.dart';
 import 'backends/rfvp/rfvp_engine_runtime.dart';
 import 'backends/siglus/siglus_engine_runtime.dart';
 import 'backends/sena/sena_engine_runtime.dart';
@@ -65,9 +66,7 @@ class EngineRuntimeFactory {
       GameEngineKind.siglus => SiglusEngineRuntime(
         onDialogRequested: onDialogRequested,
       ),
-      GameEngineKind.renpy => throw StateError(
-        'Ren’Py opens a separate window',
-      ),
+      GameEngineKind.renpy => RenpyEngineRuntime(),
       GameEngineKind.sena => SenaEngineRuntime(),
       GameEngineKind.katze => KatzeEngineRuntime(
         onWindowAction: onWindowAction,

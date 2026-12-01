@@ -1,3 +1,4 @@
+import 'dart:ffi';
 import 'dart:io';
 
 import 'renpy_installation.dart';
@@ -16,7 +17,61 @@ final class RenpySdkRequired extends RenpyLaunchException {
 final class RenpyLauncher {
   const RenpyLauncher._();
 
-  static Future<void> launch(String path, {String? sdkPath}) async {
+  static Future<({String executable, String project, String sdk})>
+  embeddedCommand(String path, String? sdkPath) async {
+    final game = await _findGame(path);
+    if (sdkPath == null || sdkPath.isEmpty) {
+      throw const RenpySdkRequired('选择兼容的 Ren’Py 8 SDK，即可在播放器内打开游戏。');
+    }
+    final sdk = Directory(sdkPath).absolute;
+    final script = File.fromUri(sdk.uri.resolve('renpy.py'));
+    if (!await script.exists()) {
+      throw const RenpySdkRequired('找不到 renpy.py，请选择 Ren’Py SDK 根目录。');
+    }
+    final candidates = switch (Platform.operatingSystem) {
+      'macos' => ['py3-mac-universal/python'],
+      'windows' => [
+        'py3-windows-x86_64/python.exe',
+        'py3-windows-aarch64/python.exe',
+      ],
+      'linux' => [
+        'py3-linux-${Abi.current() == Abi.linuxArm64 ? 'aarch64' : 'x86_64'}/python',
+      ],
+      _ => const <String>[],
+    };
+    for (final candidate in candidates) {
+      final python = File.fromUri(sdk.uri.resolve('lib/$candidate'));
+      if (await python.exists()) {
+        return (
+          executable: python.path,
+          project: game.assets.parent.path,
+          sdk: sdk.path,
+        );
+      }
+    }
+    throw const RenpySdkRequired('找不到本机可用的 Ren’Py 8 SDK 运行时。');
+  }
+
+  static Future<Process> startEmbedded(
+    String path, {
+    required String? sdkPath,
+    required String bridgePath,
+  }) async {
+    final command = await embeddedCommand(path, sdkPath);
+    return Process.start(command.executable, [
+      bridgePath,
+      command.sdk,
+      command.project,
+    ], workingDirectory: command.sdk);
+  }
+
+  static Future<bool> canLaunchPackaged(String path) async {
+    final game = await _findGame(path);
+    return (Platform.isMacOS && game.application != null) ||
+        game.packagedExecutable != null;
+  }
+
+  static Future<RenpyInstallation> _findGame(String path) async {
     if (!RenpyInstallation.canLaunch) {
       throw const RenpyLaunchException('Ren’Py 游戏目前支持在桌面端启动。');
     }
@@ -28,6 +83,12 @@ final class RenpyLauncher {
     if (game == null) {
       throw const RenpyLaunchException('找不到 Ren’Py 游戏资源，请重新导入游戏目录。');
     }
+    return game;
+  }
+
+  static Future<void> launch(String path, {String? sdkPath}) async {
+    final game = await _findGame(path);
+    final root = game.root;
     if (game.application case final application? when Platform.isMacOS) {
       final result = await Process.run('/usr/bin/open', [
         '-a',

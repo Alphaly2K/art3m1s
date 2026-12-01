@@ -22,6 +22,7 @@ import '../controllers/wheel_input.dart';
 import '../engine/backends/artemis/artemis_v2_engine_runtime.dart';
 import '../engine/backends/katze/katze_engine_runtime.dart';
 import '../engine/backends/rfvp/rfvp_engine_runtime.dart';
+import '../engine/backends/renpy/renpy_engine_runtime.dart';
 import '../engine/backends/sena/sena_engine_runtime.dart';
 import '../engine/backends/siglus/siglus_engine_runtime.dart';
 import '../engine/engine_runtime.dart';
@@ -286,6 +287,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   @override
   Future<ui.AppExitResponse> didRequestAppExit() async {
     if (_bridge case final ArtemisV2EngineRuntime runtime) {
+      _closing = true;
+      _syncGameTicker();
+      await runtime.close();
+    } else if (_bridge case final RenpyEngineRuntime runtime) {
       _closing = true;
       _syncGameTicker();
       await runtime.close();
@@ -557,15 +562,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
     // 移动端和 macOS native/ANGLE 把 core 的最终输出提交给 Flutter 外部纹理。
     // macOS CGL 保留原 RGBA 回读路径，旧 core/旧宿主也会自动回退。
-    if (_bridge is AsyncTextureRuntime ||
-        Platform.isAndroid ||
-        Platform.isIOS ||
-        (Platform.isMacOS &&
-            (renderBackend != 0 ||
-                _useAnime4k ||
-                widget.engine == GameEngineKind.siglus ||
-                widget.engine == GameEngineKind.sena ||
-                widget.engine == GameEngineKind.katze))) {
+    if (widget.engine != GameEngineKind.renpy &&
+        (_bridge is AsyncTextureRuntime ||
+            Platform.isAndroid ||
+            Platform.isIOS ||
+            (Platform.isMacOS &&
+                (renderBackend != 0 ||
+                    _useAnime4k ||
+                    widget.engine == GameEngineKind.siglus ||
+                    widget.engine == GameEngineKind.sena ||
+                    widget.engine == GameEngineKind.katze)))) {
       _sharedTextureRequested = true;
       if (widget.sessionState.isRunning) await _syncSharedTextureExtent();
     } else {
@@ -1105,7 +1111,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   void _freezeToHome() {
     final callback = widget.onFreezeToHome;
-    if (callback == null) {
+    if (callback == null || widget.engine == GameEngineKind.renpy) {
       _closePlayer();
       return;
     }
@@ -1894,7 +1900,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   void _emitForwardedWheelKey(int vk) {
     // RFVP 核心有原生滚轮事件，直接按行脉冲透传；Artemis 仍走 136/137 键码。
-    if (_bridge.kind == GameEngineKind.rfvp) {
+    if (_bridge.kind == GameEngineKind.rfvp ||
+        _bridge.kind == GameEngineKind.renpy) {
       _bridge.feedWheel(0, vk == WheelInputQueue.wheelUpKey ? 1 : -1);
       return;
     }
@@ -1951,7 +1958,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       return KeyEventResult.ignored;
     }
 
-    final vk = _virtualKey(event.logicalKey);
+    final vk =
+        _virtualKey(event.logicalKey) ??
+        (widget.engine == GameEngineKind.renpy
+            ? switch (ps5InputAction(event.logicalKey)) {
+                Ps5InputAction.accept => 13,
+                Ps5InputAction.back => 27,
+                Ps5InputAction.left => 37,
+                Ps5InputAction.up => 38,
+                Ps5InputAction.right => 39,
+                Ps5InputAction.down => 40,
+                _ => null,
+              }
+            : null);
     if (event is KeyDownEvent || event is KeyRepeatEvent) {
       final engine = _bridge;
       if (vk != null) engine.feedKey(vk, true);
