@@ -38,6 +38,54 @@ class RenpyBridgeTest(unittest.TestCase):
                 ['Before pause', 'Second source'],
             )
 
+    def test_pause_discards_pending_input_before_resume(self):
+        module = load_bridge()
+        redraw, mouse_down, mouse_up, text_input = range(1, 5)
+
+        def event(kind, **fields):
+            return SimpleNamespace(type=kind, **fields)
+
+        class Interface:
+            timeout_time = None
+            draw_screen = Mock()
+            event_wait = Mock(side_effect=AssertionError('Unexpected SDL wait'))
+            event_poll = Mock(side_effect=AssertionError('Unexpected SDL poll'))
+
+        pygame = SimpleNamespace(
+            display=SimpleNamespace(set_mode=Mock()),
+            mouse=SimpleNamespace(get_pos=Mock()),
+            event=SimpleNamespace(Event=event, clear=Mock(), get=lambda: []),
+            time=SimpleNamespace(set_timer=Mock()),
+            key=SimpleNamespace(get_mods=lambda: 0, set_mods=Mock()),
+            KMOD_NUM=1,
+            KMOD_CAPS=2,
+            MOUSEBUTTONDOWN=mouse_down,
+            MOUSEBUTTONUP=mouse_up,
+            TEXTINPUT=text_input,
+        )
+        core = SimpleNamespace(
+            Interface=Interface, time=time, PERIODIC=5, REDRAW=redraw,
+            TIMEEVENT=6, PERIODIC_INTERVAL=50,
+        )
+        renpy = SimpleNamespace(display=SimpleNamespace(core=core), audio=SimpleNamespace(audio=Mock()))
+        output = io.BytesIO()
+        bridge = module.Bridge(renpy, pygame, output)
+        with patch.object(module, 'hide_window_function'), patch.object(threading.Thread, 'start'):
+            bridge.install()
+        interface = Interface()
+        bridge.click(4, (0, 0), False)
+        bridge.queue_command({'type': 'text', 'text': 'Before pause'})
+        bridge.queue_command({'type': 'suspend', 'suspended': True})
+
+        def resume():
+            self.assertEqual(output.getvalue()[:4], b'RNS1')
+            bridge.queue_command({'type': 'suspend', 'suspended': False})
+            bridge.queue_command({'type': 'text', 'text': 'After resume'})
+
+        with patch.object(output, 'flush', side_effect=resume):
+            self.assertEqual(interface.event_poll().type, redraw)
+            self.assertEqual(interface.event_poll(), event(text_input, text='After resume'))
+
     def test_resume_after_losing_sdl_wake(self):
         module = load_bridge()
         no_event, periodic, redraw, time_event, wake = range(5)

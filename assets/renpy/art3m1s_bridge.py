@@ -17,6 +17,7 @@ from collections import deque
 
 
 HEADER = struct.Struct('<4sII')
+INPUT_COMMANDS = ('move', 'button', 'wheel', 'key', 'text')
 TEXT_TOKENS = re.compile(r'\{\{|\[\[|\{[^{}]*\}|\[[^\[\]]*\]|[\[{]')
 
 
@@ -112,6 +113,7 @@ class Bridge:
         self.suspended = False
         self.events = deque()
         self.commands = deque()
+        self.discard_pending_input = False
         self.commands_ready = threading.Condition()
         self.wake_event = None
         self.ready = threading.Event()
@@ -175,10 +177,13 @@ class Bridge:
             while True:
                 if not self.suspended:
                     self.capture(interface)
-                    if self.events:
+                with self.commands_ready:
+                    if self.discard_pending_input:
+                        self.events.clear()
+                        self.discard_pending_input = False
+                    if not self.suspended and self.events:
                         interface.last_event = self.events.popleft()
                         return interface.last_event
-                with self.commands_ready:
                     if self.suspended and not self.commands:
                         self.commands_ready.wait(timeout=0.1)
                     command = self.commands.popleft() if self.commands else None
@@ -349,6 +354,12 @@ class Bridge:
     def queue_command(self, command):
         kind = command.get('type')
         with self.commands_ready:
+            if kind == 'suspend' and command.get('suspended') is True:
+                # Discard input the game has yet to receive at the focus boundary.
+                self.commands = deque(
+                    pending for pending in self.commands if pending.get('type') not in INPUT_COMMANDS
+                )
+                self.discard_pending_input = True
             wake = not self.commands
             self.commands.append(command)
             if kind == 'quit' or kind == 'suspend':
