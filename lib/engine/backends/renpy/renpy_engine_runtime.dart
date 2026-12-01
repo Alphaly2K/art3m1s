@@ -28,6 +28,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   bool _initialized = false;
   bool _closed = false;
   bool _exited = false;
+  Future<bool>? _loading;
   Future<void>? _closing;
   bool _framePending = false;
   bool _hostSuspended = false;
@@ -102,16 +103,23 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   Future<bool> loadProjectBytes(
     Uint8List iniContent, {
     String platform = 'WINDOWS',
-  }) async {
+  }) {
     final project = _project;
-    if (project == null || _closed) return false;
+    if (project == null || _closed) return Future.value(false);
+    return _loading ??= _loadProject(project);
+  }
+
+  Future<bool> _loadProject(String project) async {
     final preferences = await SharedPreferences.getInstance();
     if (_closed) return false;
     final temp = await Directory.systemTemp.createTemp('art3m1s-renpy-');
     _temporary = temp;
     try {
+      if (_closed) return false;
+      final bridge = await rootBundle.loadString(_bridgeAsset);
+      if (_closed) return false;
       final script = File.fromUri(temp.uri.resolve('bridge.py'));
-      await script.writeAsString(await rootBundle.loadString(_bridgeAsset));
+      await script.writeAsString(bridge);
       if (_closed) return false;
       final process = await RenpyLauncher.startEmbedded(
         project,
@@ -120,7 +128,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       );
       if (_closed) {
         process.kill();
-        await process.exitCode;
+        await _waitForExit(process);
         return false;
       }
       _process = process;
@@ -171,6 +179,9 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       _height = frame.height;
       _syncSuspension();
       return true;
+    } catch (_) {
+      if (_process != null) await close();
+      rethrow;
     } finally {
       if (_process == null) await _removeTemporary();
     }
@@ -203,19 +214,34 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     _send(const {'type': 'quit'});
     _closed = true;
     _latestFrame = null;
+    _startup?.complete();
+    _startup = null;
     final process = _process;
-    if (process == null) return;
+    if (process == null) {
+      // A launch can still be allocating the bridge or returning a child.
+      try {
+        await _loading;
+      } catch (_) {
+        // The loader reports the error to its caller.
+      }
+      return;
+    }
     try {
       await process.exitCode.timeout(const Duration(seconds: 2));
     } on TimeoutException {
       process.kill();
-      try {
-        await process.exitCode.timeout(const Duration(seconds: 2));
-      } on TimeoutException {
-        process.kill(ProcessSignal.sigkill);
-      }
+      await _waitForExit(process);
     } finally {
       await _removeTemporary();
+    }
+  }
+
+  Future<void> _waitForExit(Process process) async {
+    try {
+      await process.exitCode.timeout(const Duration(seconds: 2));
+    } on TimeoutException {
+      process.kill(ProcessSignal.sigkill);
+      await process.exitCode;
     }
   }
 
