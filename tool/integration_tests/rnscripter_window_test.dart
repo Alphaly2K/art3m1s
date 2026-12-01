@@ -21,18 +21,28 @@ mode_ext
 game
 *start
 menu_full
+isfull %0
+if %0!=1 goto *unexpected
 menu_window
+isfull %0
+if %0!=0 goto *unexpected
 end
+*unexpected
+click
 ''');
     final actions = <EngineWindowAction>[];
     final requestFinished = Completer<void>();
-    final runtime = EngineRuntimeFactory.create(
+    late final EngineRuntime runtime;
+    runtime = EngineRuntimeFactory.create(
       engine: GameEngineKind.rnscripter,
       onWindowAction: (action) {
         actions.add(action);
         if (action == EngineWindowAction.enterFullscreen) {
-          return requestFinished.future;
+          return requestFinished.future.then((_) {
+            runtime.setWindowStateBits(fullscreen: true);
+          });
         }
+        runtime.setWindowStateBits(fullscreen: false);
       },
     );
     addTearDown(runtime.shutdown);

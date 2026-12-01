@@ -200,6 +200,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       _bridge is ArtemisV2EngineRuntime ||
       (_bridge is KatzeEngineRuntime && _isDesktopPlatform);
 
+  bool get _reportsEngineFullscreen =>
+      _reportsEngineWindowState || _bridge is RnscripterEngineRuntime;
+
   @override
   void initState() {
     super.initState();
@@ -223,11 +226,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
     if (_reportsEngineWindowState && Platform.isMacOS) {
       _syncArtemisVisibility(WidgetsBinding.instance.lifecycleState);
+    }
+    if (_reportsEngineFullscreen && Platform.isMacOS) {
       _windowDelegate = WindowManipulator.addNSWindowDelegate(
-        _ArtemisPlayerWindowDelegate(
-          _setWindowMinimized,
-          _setArtemisFullscreen,
-        ),
+        _ArtemisPlayerWindowDelegate((minimized) {
+          if (_reportsEngineWindowState) _setWindowMinimized(minimized);
+        }, _setArtemisFullscreen),
       );
     }
     if (Platform.isMacOS) {
@@ -480,6 +484,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       if (!mounted || _closing) return;
       _setArtemisFullscreen(fullscreen);
       _setWindowMinimized(minimized);
+    } else if (_reportsEngineFullscreen) {
+      await _syncEngineFullscreen();
+      if (!mounted || _closing) return;
     }
 
     final settings = ref.read(settingsProvider);
@@ -1513,9 +1520,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   }
 
   Future<void> _syncEngineFullscreen() async {
-    if (!_reportsEngineWindowState) return;
+    if (!_reportsEngineFullscreen || !_isDesktopPlatform) return;
     final fullscreen = await windowManager.isFullScreen();
-    if (_canHandleEngineWindowAction) {
+    if (mounted && !_closing) {
       _bridge.setWindowStateBits(fullscreen: fullscreen);
     }
   }

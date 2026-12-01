@@ -37,6 +37,7 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
   bool _exited = false;
   bool _leftPressed = false;
   bool _hostSuspended = false;
+  bool _fullscreen = false;
   String? _root;
   String? _saveDir;
   TextTranslationService? _translation;
@@ -123,6 +124,13 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
   }
 
   @override
+  void setWindowStateBits({bool? fullscreen, bool? minimized}) {
+    if (fullscreen == null || _fullscreen == fullscreen) return;
+    _fullscreen = fullscreen;
+    if (_runtime != nullptr) _api?.setFullscreen?.call(_runtime, fullscreen);
+  }
+
+  @override
   void setSaveDir(String dir) => _saveDir = dir;
 
   @override
@@ -158,6 +166,7 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
     _pixels = malloc<Uint8>(_width * _height * 4);
     _exited = false;
     _configureNativeTranslation();
+    api.setFullscreen?.call(runtime, _fullscreen);
     _syncPause();
     return true;
   }
@@ -575,6 +584,13 @@ class _RnscripterApi {
             Void Function(Pointer<Void>, Bool),
             void Function(Pointer<Void>, bool)
           >('arns_set_paused') {
+    const setWindowState = 'arns_set_fullscreen';
+    setFullscreen = library.providesSymbol(setWindowState)
+        ? library.lookupFunction<
+            Void Function(Pointer<Void>, Bool),
+            void Function(Pointer<Void>, bool)
+          >(setWindowState)
+        : null;
     const fullscreen = 'arns_take_fullscreen_request';
     takeFullscreenRequest = library.providesSymbol(fullscreen)
         ? library.lookupFunction<
@@ -645,6 +661,7 @@ class _RnscripterApi {
   final int Function(Pointer<Void>) width, height;
   final int Function(Pointer<Void>, int) tick;
   late final int Function(Pointer<Void>)? takeFullscreenRequest;
+  late final void Function(Pointer<Void>, bool)? setFullscreen;
   final void Function(Pointer<Void>, int, int) click;
   late final void Function(Pointer<Void>, int, int)? pointerMove;
   late final void Function(Pointer<Void>, int, bool, int, int)? pointerButton;
