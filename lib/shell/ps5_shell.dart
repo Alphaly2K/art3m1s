@@ -98,6 +98,7 @@ class _Ps5SessionHost extends StatefulWidget {
 
 class _Ps5SessionHostState extends State<_Ps5SessionHost> {
   final Ps5GameSessionRegistry _sessions = Ps5GameSessionRegistry();
+  final _handoff = Ps5GameSessionHandoff();
 
   void _activate(GameEntry entry) {
     setState(() => _sessions.activate(entry));
@@ -149,6 +150,7 @@ class _Ps5SessionHostState extends State<_Ps5SessionHost> {
                         session.entry.environmentPatchEnabled,
                     ps5BigScreen: true,
                     sessionState: session.state,
+                    sessionHandoff: _handoff,
                     onFreezeToHome: () => _freezeToHome(session.entry.id),
                     onSessionEnded: () => _endSession(session.entry.id),
                     addedAt: session.entry.addedAt,

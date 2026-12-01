@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 
 import '../engine/engine_runtime.dart';
 import '../models/game_entry.dart';
+import '../services/logger.dart';
 
 class Ps5GameSessionRecord {
   const Ps5GameSessionRecord({required this.entry, required this.state});
@@ -70,6 +73,30 @@ class Ps5GameSessionRegistry {
   }
 
   void remove(String gameId) => _sessions.remove(gameId);
+}
+
+/// Defers starts and resumes until outgoing runtimes stop playback.
+class Ps5GameSessionHandoff {
+  final _pendingStops = <Future<void>>{};
+
+  void trackStop(Future<void> stop) {
+    final tracked = stop.then<void>(
+      (_) {},
+      onError: (Object error, StackTrace stackTrace) {
+        Log.error('[Player] 关闭游戏会话失败: $error\n$stackTrace');
+      },
+    );
+    _pendingStops.add(tracked);
+    unawaited(tracked.then((_) => _pendingStops.remove(tracked)));
+  }
+
+  Future<void> waitForStops() async {
+    // Let all sibling players receive their new session state first.
+    await Future<void>.value();
+    while (_pendingStops.isNotEmpty) {
+      await Future.wait(_pendingStops.toList());
+    }
+  }
 }
 
 /// PS5 壳内的常驻游戏会话入口。

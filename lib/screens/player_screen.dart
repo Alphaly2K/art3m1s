@@ -16,6 +16,7 @@ import 'package:window_manager/window_manager.dart';
 
 import '../adaptive/feedback.dart';
 import '../controllers/mobile_touchpad.dart';
+import '../controllers/ps5_game_sessions.dart';
 import '../controllers/ps5_input.dart';
 import '../controllers/two_finger_gesture.dart';
 import '../controllers/wheel_input.dart';
@@ -57,6 +58,7 @@ class PlayerScreen extends ConsumerStatefulWidget {
   final bool environmentPatchEnabled;
   final bool ps5BigScreen;
   final EngineSessionState sessionState;
+  final Ps5GameSessionHandoff? sessionHandoff;
   final VoidCallback? onFreezeToHome;
   final VoidCallback? onSessionEnded;
   final DateTime addedAt;
@@ -95,6 +97,7 @@ class PlayerScreen extends ConsumerStatefulWidget {
     required this.environmentPatchEnabled,
     this.ps5BigScreen = false,
     this.sessionState = EngineSessionState.active,
+    this.sessionHandoff,
     this.onFreezeToHome,
     this.onSessionEnded,
     required this.addedAt,
@@ -171,6 +174,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   bool _artemisFullscreen = false;
   Completer<void>? _artemisFullscreenExit;
   bool _sessionReadyToRun = false;
+  bool _runtimeStarting = false;
+  Completer<void> _sessionChanged = Completer<void>();
   bool _gameLoopStarted = false;
   bool _ps5MenuOpen = false;
   DesktopShellController? _desktopShell;
@@ -197,7 +202,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   void initState() {
     super.initState();
     Log.startRuntimeSession();
-    _sessionReadyToRun = widget.sessionState.isRunning;
+    _sessionReadyToRun =
+        widget.sessionHandoff == null && widget.sessionState.isRunning;
     _sessionStartedAt = DateTime.now();
     _artemisMacBackend =
         Platform.isMacOS && widget.engine == GameEngineKind.art3m1s
@@ -262,26 +268,53 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   @override
   void didUpdateWidget(PlayerScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.sessionState == widget.sessionState) return;
+    if (_closing || oldWidget.sessionState == widget.sessionState) return;
+    _sessionChanged.complete();
+    _sessionChanged = Completer<void>();
     _sessionReadyToRun = false;
     _releasePointerButtons(suspending: true);
     _endTouchpadDrag();
     if (!widget.sessionState.isRunning) {
       unawaited(_releaseEngineWindow());
       if (_ps5MenuOpen) _ps5MenuOpen = false;
-      unawaited(_bridge.setSessionState(widget.sessionState));
+      final handoff = widget.sessionHandoff;
+      if (handoff == null) {
+        unawaited(_bridge.setSessionState(widget.sessionState));
+      } else if (_runtimeStarting) {
+        handoff.trackStop(_parkSession(widget.sessionState));
+      }
       _syncGameTicker();
       return;
     }
-    unawaited(_resumeSession());
+    if (widget.sessionHandoff == null || _runtimeStarting) {
+      unawaited(_resumeSession());
+    }
+  }
+
+  Future<void> _parkSession(EngineSessionState state) async {
+    try {
+      await _bridge.setSessionState(state);
+      if (_bridge case final RenpyEngineRuntime runtime) {
+        await runtime.waitForPlaybackToStop();
+      }
+    } catch (error, stackTrace) {
+      Log.error('[Player] 暂停游戏会话失败: $error\n$stackTrace');
+      await _shutdownRuntime();
+      if (mounted) _closePlayer();
+    }
   }
 
   Future<void> _resumeSession() async {
+    final change = _sessionChanged;
+    if (widget.sessionHandoff case final handoff?) {
+      await Future.any([handoff.waitForStops(), change.future]);
+      if (!mounted || _closing || change != _sessionChanged) return;
+    }
     final applied = await _bridge.setSessionState(EngineSessionState.active);
-    if (!mounted || _closing || !widget.sessionState.isRunning) return;
-    if (applied != EngineSessionState.active) return;
-    if (widget.sessionState.isRunning) await _applyFontOverride();
-    if (!mounted || _closing || !widget.sessionState.isRunning) return;
+    if (!mounted || _closing || change != _sessionChanged) return;
+    if (!applied.isRunning) return;
+    await _applyFontOverride();
+    if (!mounted || _closing || change != _sessionChanged) return;
     _sessionReadyToRun = true;
     _scheduleSharedTextureResize();
     _syncGameTicker();
@@ -428,9 +461,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       }
       return;
     }
-    final appliedState = await _bridge.setSessionState(widget.sessionState);
-    if (!mounted || _closing) return;
-    _sessionReadyToRun = appliedState.isRunning;
+    final handoff = widget.sessionHandoff;
+    if (handoff == null) {
+      final appliedState = await _bridge.setSessionState(widget.sessionState);
+      if (!mounted || _closing) return;
+      _sessionReadyToRun = appliedState.isRunning;
+    }
     if (_reportsEngineWindowState) {
       final [fullscreen, minimized] = await Future.wait([
         windowManager.isFullScreen(),
@@ -546,7 +582,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
     // 覆盖字体按局显式安装或清除：Artemis 是进程级全局设置，不能残留到下一局；
     // RFVP 是 per-runtime，后端会在 createRuntime 后自行推送。
-    if (widget.sessionState.isRunning) await _applyFontOverride();
+    if (handoff != null) {
+      if (!await _waitToStartSession(handoff)) return;
+    } else if (widget.sessionState.isRunning) {
+      await _applyFontOverride();
+    }
     if (!mounted || _closing) return;
 
     // 输入门控：项目补丁/资料库条目的环境特化过滤，在 bridge 出口统一生效。
@@ -612,6 +652,28 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
     setState(() {});
     _startGameLoop();
+  }
+
+  Future<bool> _waitToStartSession(Ps5GameSessionHandoff handoff) async {
+    while (mounted && !_closing) {
+      final change = _sessionChanged;
+      if (!widget.sessionState.isRunning) {
+        await change.future;
+        continue;
+      }
+      await Future.any([handoff.waitForStops(), change.future]);
+      if (!mounted || _closing || change != _sessionChanged) continue;
+      final applied = await _bridge.setSessionState(EngineSessionState.active);
+      if (!mounted || _closing || change != _sessionChanged) continue;
+      if (!applied.isRunning) return false;
+      await _applyFontOverride();
+      if (!mounted || _closing || change != _sessionChanged) continue;
+      _runtimeStarting = true;
+      _sessionReadyToRun = true;
+      _syncGameTicker();
+      return true;
+    }
+    return false;
   }
 
   /// 安装本局覆盖字体；无可用来源或安装失败时清除（Artemis 的覆盖是 core
@@ -1109,9 +1171,21 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
   }
 
+  Future<void> _shutdownRuntime() async {
+    switch (_bridge) {
+      case final RenpyEngineRuntime runtime:
+        await runtime.close();
+      case final ArtemisV2EngineRuntime runtime:
+        await runtime.close();
+      default:
+        _bridge.shutdown();
+    }
+  }
+
   @override
   void dispose() {
     _closing = true;
+    if (!_sessionChanged.isCompleted) _sessionChanged.complete();
     unawaited(_releaseEngineWindow());
     _windowDelegate?.removeFromHandler();
     WidgetsBinding.instance.removeObserver(this);
@@ -1131,7 +1205,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _keyboardCtrl.removeListener(_onKeyboardInput);
     _keyboardCtrl.dispose();
     _keyboardNode.dispose();
-    _bridge.shutdown();
+    final handoff = widget.sessionHandoff;
+    if (handoff != null && _runtimeStarting) {
+      handoff.trackStop(_shutdownRuntime());
+    } else {
+      _bridge.shutdown();
+    }
     Log.endRuntimeSession();
     super.dispose();
   }
@@ -1139,6 +1218,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   void _closePlayer() {
     if (_closing) return;
     _closing = true;
+    _sessionChanged.complete();
     _syncGameTicker();
     final onSessionEnded = widget.onSessionEnded;
     if (onSessionEnded != null) {

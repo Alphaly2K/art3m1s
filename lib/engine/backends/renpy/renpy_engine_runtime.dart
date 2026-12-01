@@ -36,6 +36,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   bool _closed = false;
   Future<bool>? _loading;
   Future<void>? _closing;
+  Future<void>? _launching;
   bool _framePending = false;
   bool _hostSuspended = false;
   bool _sentSuspended = false;
@@ -78,6 +79,17 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
         : state;
     _syncSuspension();
     return _sessionState;
+  }
+
+  /// Waits for this child's pause to reach Ren’Py or for the child to exit.
+  Future<void> waitForPlaybackToStop() async {
+    await _launching;
+    if (_process == null || _exit.isCompleted) return;
+    if (_pauseApplied case final pending?) {
+      await pending.future;
+    } else if (!_sentSuspended || _closed) {
+      await close();
+    }
   }
 
   void setHostSuspended(bool suspended) {
@@ -238,7 +250,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     }
     if (_closed) return null;
     final launching = Completer<void>();
-    _playbackBarriers.add(launching.future);
+    _playbackBarriers.add(_launching = launching.future);
     try {
       final process = await Process.start(command.executable, [
         scriptPath,
@@ -317,6 +329,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       return startup;
     } finally {
       _playbackBarriers.remove(launching.future);
+      _launching = null;
       launching.complete();
     }
   }
