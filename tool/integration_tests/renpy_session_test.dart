@@ -28,12 +28,26 @@ init python:
     def record(event):
         with open(os.path.join(config.basedir, 'events.txt'), 'a') as output:
             output.write(event + '\n')
+    def record_music_position(event):
+        position = renpy.music.get_pos(channel='music')
+        if position is not None and position >= 0:
+            record(event + ' ' + str(round(position * 1000)))
+    # Periodic callbacks may run well before pause or after resuming.
+    def record_host_pause(pause=renpy.audio.audio.pause_all):
+        pause()
+        record_music_position('audio-paused')
+    def record_host_resume(resume=renpy.audio.audio.unpause_all):
+        record_music_position('audio-resuming')
+        resume()
+    def resume_script_music():
+        record_music_position('audio-resuming')
+        renpy.music.set_pause(False)
+    renpy.audio.audio.pause_all = record_host_pause
+    renpy.audio.audio.unpause_all = record_host_resume
     def tick():
         record('tick')
         record('skipping' if renpy.is_skipping() else 'not skipping')
-        position = renpy.music.get_pos(channel='music')
-        if position is not None and position >= 0:
-            record('audio ' + str(round(position * 1000)))
+        record_music_position('audio')
         if renpy.music.get_pause(channel='music'):
             get_state = getattr(renpy.music, 'get_state', None)
             record('script pause ' + (get_state(channel='music') if get_state else 'unreported'))
@@ -51,7 +65,7 @@ screen probe():
     add InputProbe()
     key 'K_a' action Function(record, 'key')
     key 'K_p' action Function(renpy.music.set_pause, True)
-    key 'K_u' action Function(renpy.music.set_pause, False)
+    key 'K_u' action Function(resume_script_music)
 label start:
     $ record('start')
     scene expression Solid('#b6379e')
@@ -141,9 +155,10 @@ void main() {
     int read(GameEntry entry, String event) =>
         events(entry).where((line) => line == event).length;
 
-    List<int> audioPositions(GameEntry entry) => [
+    List<int> audioPositions(GameEntry entry, [String event = 'audio']) => [
       for (final line in events(entry))
-        if (line.startsWith('audio ')) ?int.tryParse(line.substring(6)),
+        if (line.startsWith('$event '))
+          ?int.tryParse(line.substring(event.length + 1)),
     ];
 
     bool isPlaying(GameEntry entry) =>
@@ -239,34 +254,46 @@ void main() {
       );
     }
 
-    Future<({int count, int position})> expectPaused(GameEntry entry) async {
+    Future<({int count, int position, int resumeCount})> expectPaused(
+      GameEntry entry,
+    ) async {
       await passTime(200);
       final ticks = read(entry, 'tick');
-      final positions = audioPositions(entry);
-      expect(positions, isNotEmpty, reason: '${entry.id} did not play audio');
+      final positions = audioPositions(entry, 'audio-paused');
+      expect(positions, isNotEmpty, reason: '${entry.id} did not pause audio');
+      final paused = (
+        count: audioPositions(entry).length,
+        position: positions.last,
+        resumeCount: audioPositions(entry, 'audio-resuming').length,
+      );
       await passTime(360);
       expect(
         read(entry, 'tick'),
         ticks,
         reason: '${entry.id} advanced while paused',
       );
-      return (count: positions.length, position: positions.last);
+      return paused;
     }
 
     Future<void> expectAudioResumed(
       GameEntry entry,
-      ({int count, int position}) paused,
+      ({int count, int position, int resumeCount}) paused,
     ) async {
-      List<int> afterResume() =>
-          audioPositions(entry).skip(paused.count).toList();
+      List<int> resumingPositions() => audioPositions(entry, 'audio-resuming');
       await until(
-        () => (afterResume().lastOrNull ?? 0) >= paused.position + 150,
-        '${entry.id} audio advances after resuming',
+        () => resumingPositions().length > paused.resumeCount,
+        '${entry.id} resumes audio',
       );
       expect(
-        afterResume().first,
-        inInclusiveRange(paused.position, paused.position + 300),
-        reason: '${entry.id} audio should continue from its paused position',
+        resumingPositions()[paused.resumeCount],
+        paused.position,
+        reason: '${entry.id} audio changed position while paused',
+      );
+      await until(
+        () => audioPositions(entry)
+            .skip(paused.count)
+            .any((position) => position >= paused.position + 150),
+        '${entry.id} audio advances after resuming',
       );
     }
 
@@ -430,6 +457,7 @@ void main() {
       final scriptPaused = (
         count: audioPositions(one).length,
         position: scriptPausePosition,
+        resumeCount: audioPositions(one, 'audio-resuming').length,
       );
       await tester.sendKeyEvent(LogicalKeyboardKey.keyU);
       await expectAudioResumed(one, scriptPaused);
