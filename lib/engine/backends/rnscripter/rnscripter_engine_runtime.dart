@@ -340,17 +340,22 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
 
   @override
   void feedKey(int keyCode, bool pressed) {
-    if (pressed) _sendKey(_inputGate.filterKey(keyCode));
+    _sendKey(_inputGate.filterKey(keyCode), pressed);
   }
 
   @override
   void feedForwardedKey(int keyCode, bool pressed) {
-    if (pressed) _sendKey(_inputGate.filterForwardedKey(keyCode));
+    _sendKey(_inputGate.filterForwardedKey(keyCode), pressed);
   }
 
-  void _sendKey(int? keyCode) {
-    if (!_acceptsInput) return;
-    if (keyCode != null && keyCode >= 0 && keyCode <= 0xff) {
+  void _sendKey(int? keyCode, bool pressed) {
+    if (!_acceptsInput || keyCode == null || keyCode < 0 || keyCode > 0xff) {
+      return;
+    }
+    final keyEvent = _api!.keyEvent;
+    if (keyEvent != null) {
+      keyEvent(_runtime, keyCode, pressed);
+    } else if (pressed) {
       _api!.key(_runtime, keyCode);
     }
   }
@@ -413,6 +418,13 @@ class _RnscripterApi {
             Void Function(Pointer<Void>, Bool),
             void Function(Pointer<Void>, bool)
           >('arns_set_paused') {
+    const keyboard = 'arns_key_event';
+    keyEvent = library.providesSymbol(keyboard)
+        ? library.lookupFunction<
+            Void Function(Pointer<Void>, Uint32, Bool),
+            void Function(Pointer<Void>, int, bool)
+          >(keyboard)
+        : null;
     const move = 'arns_pointer_move';
     const button = 'arns_pointer_button';
     const cancel = 'arns_cancel_pointer_buttons';
@@ -473,6 +485,7 @@ class _RnscripterApi {
   late final void Function(Pointer<Void>)? cancelPointerButtons;
   late final void Function(Pointer<Void>, bool)? wheel;
   final void Function(Pointer<Void>, int) key;
+  late final void Function(Pointer<Void>, int, bool)? keyEvent;
   final int Function(Pointer<Void>, Pointer<Uint8>, int) readRgba;
   final int Function(Pointer<Void>, Pointer<Utf8>) setTranslation;
   late final int Function(Pointer<Void>, bool)? setOnlineTranslation;

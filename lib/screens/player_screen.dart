@@ -140,7 +140,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   final FocusNode _gameFocusNode = FocusNode(debugLabel: 'game-input');
   final Set<int> _mouseButtonsDown = <int>{};
   final Set<int> _cancelledPointerButtons = {};
-  final Set<PhysicalKeyboardKey> _renpyHeldKeys = {};
+  final Set<PhysicalKeyboardKey> _sessionHeldKeys = {};
   final Set<int> _activePointers = {};
 
   /// 各活动指针的最近位置（双指手势中点计算用）。
@@ -854,7 +854,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       runtime.setHostSuspended(!canRun);
       if (!canRun) {
         _wheelInput.clear();
-        _renpyHeldKeys.clear();
+        _sessionHeldKeys.clear();
         _releasePointerButtons(suspending: true);
       }
     }
@@ -2031,14 +2031,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       return KeyEventResult.ignored;
     }
 
-    if (_bridge is RenpyEngineRuntime) {
+    if (_bridge is RenpyEngineRuntime || _bridge is RnscripterEngineRuntime) {
       if (!_canRunGame) return KeyEventResult.ignored;
       final key = event.physicalKey;
       if (event is KeyDownEvent) {
-        _renpyHeldKeys.add(key);
+        _sessionHeldKeys.add(key);
       } else if (event is KeyUpEvent) {
-        if (!_renpyHeldKeys.remove(key)) return KeyEventResult.handled;
-      } else if (event is KeyRepeatEvent && !_renpyHeldKeys.contains(key)) {
+        if (!_sessionHeldKeys.remove(key)) return KeyEventResult.handled;
+      } else if (event is KeyRepeatEvent && !_sessionHeldKeys.contains(key)) {
         return KeyEventResult.handled;
       }
     }
