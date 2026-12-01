@@ -10,7 +10,12 @@ import '../services/text_translation_service.dart';
 
 enum EngineRenderQuality { native, quality, balanced, performance }
 
-enum EngineWindowAction { toggleFullscreen, minimize }
+enum EngineWindowAction {
+  toggleFullscreen,
+  enterFullscreen,
+  exitFullscreen,
+  minimize,
+}
 
 /// Host-visible residency level for a live game session.
 ///

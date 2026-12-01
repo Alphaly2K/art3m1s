@@ -14,7 +14,11 @@ import '../../engine_runtime.dart';
 import '../../shared/shared_texture_session.dart';
 
 class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
-  RnscripterEngineRuntime() : super(GameEngineKind.rnscripter);
+  RnscripterEngineRuntime({this.onWindowAction})
+    : super(GameEngineKind.rnscripter);
+
+  final FutureOr<void> Function(EngineWindowAction action)? onWindowAction;
+  Future<void>? _windowWork;
 
   static const _maxTranslationRequestBytes = 65536;
   static const _maxTranslationRequestsPerTick = 4;
@@ -159,6 +163,7 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
   }
 
   void _closeRuntime() {
+    _windowWork = null;
     _invalidateSharedTexture();
     unawaited(SharedTextureSessionCoordinator.release(this));
     _translationGeneration++;
@@ -369,6 +374,7 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
 
   bool _advance(int deltaMs) {
     if (!_acceptsInput) return false;
+    if (_windowWork != null) return true;
     if (_translationCacheDirty) _syncTranslationCache();
     final status = _api!.tick(_runtime, deltaMs.clamp(0, 1000));
     if (status == 1) {
@@ -379,6 +385,26 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
       if (status < 0) Log.error('[RNScripter] 游戏运行失败');
       _exited = true;
       return false;
+    }
+    final fullscreen = _api!.takeFullscreenRequest?.call(_runtime);
+    if (fullscreen == 0 || fullscreen == 1) {
+      final work = onWindowAction?.call(
+        fullscreen == 1
+            ? EngineWindowAction.enterFullscreen
+            : EngineWindowAction.exitFullscreen,
+      );
+      if (work is Future<void>) {
+        _windowWork = work;
+        unawaited(
+          work
+              .catchError((Object error) {
+                Log.warn('[RNScripter] Window request failed: $error');
+              })
+              .whenComplete(() {
+                if (identical(_windowWork, work)) _windowWork = null;
+              }),
+        );
+      }
     }
     _drainTranslationRequests();
     return true;
@@ -549,6 +575,13 @@ class _RnscripterApi {
             Void Function(Pointer<Void>, Bool),
             void Function(Pointer<Void>, bool)
           >('arns_set_paused') {
+    const fullscreen = 'arns_take_fullscreen_request';
+    takeFullscreenRequest = library.providesSymbol(fullscreen)
+        ? library.lookupFunction<
+            Int32 Function(Pointer<Void>),
+            int Function(Pointer<Void>)
+          >(fullscreen)
+        : null;
     const keyboard = 'arns_key_event';
     keyEvent = library.providesSymbol(keyboard)
         ? library.lookupFunction<
@@ -611,6 +644,7 @@ class _RnscripterApi {
   final void Function(Pointer<Void>) close;
   final int Function(Pointer<Void>) width, height;
   final int Function(Pointer<Void>, int) tick;
+  late final int Function(Pointer<Void>)? takeFullscreenRequest;
   final void Function(Pointer<Void>, int, int) click;
   late final void Function(Pointer<Void>, int, int)? pointerMove;
   late final void Function(Pointer<Void>, int, bool, int, int)? pointerButton;

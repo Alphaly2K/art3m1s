@@ -63,7 +63,9 @@ void main() {
     addTearDown(controller.dispose);
     final player = Object();
 
-    expect(await controller.togglePlayerFullScreen(player), isTrue);
+    expect(await controller.enterPlayerFullScreen(player), isTrue);
+    expect(await controller.enterPlayerFullScreen(player), isTrue);
+    expect(window.requests, [true]);
     expect(window.fullScreen, isTrue);
     expect(controller.mode, DesktopShellMode.standard);
     expect(await controller.togglePlayerFullScreen(Object()), isFalse);

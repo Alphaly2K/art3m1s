@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'dart:io';
 
 import '../models/game_engine.dart';
@@ -42,7 +44,7 @@ class EngineRuntimeFactory {
     required GameEngineKind engine,
     int renderBackend = 3,
     void Function(EngineDialogRequest request)? onDialogRequested,
-    void Function(EngineWindowAction action)? onWindowAction,
+    FutureOr<void> Function(EngineWindowAction action)? onWindowAction,
     bool? engineCursorControlEnabled,
   }) {
     return switch (engine) {
@@ -68,7 +70,9 @@ class EngineRuntimeFactory {
         onDialogRequested: onDialogRequested,
       ),
       GameEngineKind.renpy => RenpyEngineRuntime(),
-      GameEngineKind.rnscripter => RnscripterEngineRuntime(),
+      GameEngineKind.rnscripter => RnscripterEngineRuntime(
+        onWindowAction: onWindowAction,
+      ),
       GameEngineKind.sena => SenaEngineRuntime(),
       GameEngineKind.katze => KatzeEngineRuntime(
         onWindowAction: onWindowAction,

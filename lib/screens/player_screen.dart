@@ -1418,8 +1418,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       !_closing &&
       widget.sessionState.isRunning;
 
-  void _handleEngineWindowAction(EngineWindowAction action) {
-    _engineWindowWork = _engineWindowWork.then((_) async {
+  Future<void> _handleEngineWindowAction(EngineWindowAction action) {
+    return _engineWindowWork = _engineWindowWork.then((_) async {
       if (!_canHandleEngineWindowAction ||
           _desktopShell?.allowsPlayerWindowActions == false) {
         return;
@@ -1428,6 +1428,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         switch (action) {
           case EngineWindowAction.toggleFullscreen:
             await _desktopShell?.togglePlayerFullScreen(this);
+            await _syncEngineFullscreen();
+          case EngineWindowAction.enterFullscreen:
+            await _desktopShell?.enterPlayerFullScreen(this);
+            await _syncEngineFullscreen();
+          case EngineWindowAction.exitFullscreen:
+            await _desktopShell?.exitPlayerFullScreen(this);
             await _syncEngineFullscreen();
           case EngineWindowAction.minimize:
             final shell = _desktopShell;

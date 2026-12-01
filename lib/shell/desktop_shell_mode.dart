@@ -145,6 +145,9 @@ class DesktopShellController extends ChangeNotifier with WindowListener {
   Future<bool> togglePlayerFullScreen(Object player) =>
       _changePlayerFullScreen(player);
 
+  Future<bool> enterPlayerFullScreen(Object player) =>
+      _changePlayerFullScreen(player, expected: true);
+
   Future<bool> exitPlayerFullScreen(Object player) =>
       _changePlayerFullScreen(player, expected: false);
 
