@@ -34,6 +34,7 @@ import '../models/game_engine.dart';
 import '../models/game_entry.dart';
 import '../models/input_gate.dart';
 import '../models/render_output.dart';
+import '../models/translation_settings.dart';
 import '../providers/library_provider.dart';
 import '../providers/settings_provider.dart';
 import '../services/app_data_paths.dart';
@@ -538,19 +539,47 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     if (config.translationEnabled) {
       final translations = await AppDataPaths.translationsDirectory();
       if (!mounted || _closing) return;
-      final translation = await TextTranslationService.create(
-        settings: ref.read(settingsProvider).translation,
-        patchPath: config.translationPatchPath,
-        cacheFile: File(
-          '${translations.path}${Platform.pathSeparator}$gameId.pb',
-        ),
+      final cache = File(
+        '${translations.path}${Platform.pathSeparator}$gameId.pb',
       );
-      if (!mounted || _closing) {
-        await translation.dispose();
-        _bridge.shutdown();
-        return;
+      final canRefresh = _bridge is RenpyEngineRuntime;
+      var revision = 0;
+      Future<void> configureTranslation(TranslationSettings settings) async {
+        final current = ++revision;
+        if (canRefresh && settings.mode == TranslationMode.off) {
+          _bridge.configureTranslation(null);
+          return;
+        }
+        final translation = await TextTranslationService.create(
+          settings: settings,
+          patchPath: config.translationPatchPath,
+          cacheFile: cache,
+        );
+        if (!mounted || _closing || current != revision) {
+          await translation.dispose();
+          return;
+        }
+        _bridge.configureTranslation(translation);
       }
-      _bridge.configureTranslation(translation);
+
+      final provider = settingsProvider.select(
+        (settings) => settings.translation,
+      );
+      var configuring = configureTranslation(ref.read(provider));
+      if (canRefresh) {
+        ref.listenManual(provider, (_, settings) {
+          if (_closing) return;
+          configuring = configureTranslation(
+            settings,
+          ).catchError((Object error) => Log.warn('[Ren’Py] 更新翻译设置失败: $error'));
+        });
+      }
+      while (true) {
+        final pending = configuring;
+        await pending;
+        if (identical(pending, configuring)) break;
+      }
+      if (!mounted || _closing) return;
     }
     // 覆盖字体按局显式安装或清除：Artemis 是进程级全局设置，不能残留到下一局；
     // RFVP 是 per-runtime，后端会在 createRuntime 后自行推送。

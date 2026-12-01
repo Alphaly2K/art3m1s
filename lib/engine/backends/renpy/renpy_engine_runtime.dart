@@ -263,11 +263,12 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     final launching = Completer<void>();
     _playbackBarriers.add(_launching = launching.future);
     try {
+      final translateAtLaunch = _translationEnabled;
       final process = await Process.start(command.executable, [
         scriptPath,
         command.sdk,
         command.project,
-        if (_translation?.hostTranslationEnabled ?? false) '--translate',
+        if (translateAtLaunch) '--translate',
       ], workingDirectory: command.sdk);
       if (_closed) {
         process.kill();
@@ -339,6 +340,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
         }),
       );
       _clock.start();
+      if (translateAtLaunch != _translationEnabled) _sendTranslationMode();
       _requestFrame();
       _syncSuspension();
       if (!_sentSuspended) _startFirstFrameTimeout();
@@ -498,13 +500,20 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   void configureTranslation(TextTranslationService? service) {
     final previous = _translation;
     if (identical(service, previous)) return;
+    final wasEnabled = _translationEnabled;
     _translation = service;
+    if (wasEnabled != _translationEnabled) _sendTranslationMode();
     for (final id in _pendingTranslations) {
       _replyToTranslation(id, null);
     }
     _pendingTranslations.clear();
     if (previous != null) unawaited(previous.dispose());
   }
+
+  bool get _translationEnabled => _translation?.hostTranslationEnabled ?? false;
+
+  void _sendTranslationMode() =>
+      _send({'type': 'translation-mode', 'enabled': _translationEnabled});
 
   void _replyToTranslation(int id, String? text) {
     _send({

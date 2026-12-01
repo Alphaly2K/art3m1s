@@ -4,7 +4,9 @@ import 'dart:io';
 import 'package:art3m1s/controllers/library_actions.dart';
 import 'package:art3m1s/models/game_engine.dart';
 import 'package:art3m1s/models/game_entry.dart';
+import 'package:art3m1s/models/translation_settings.dart';
 import 'package:art3m1s/providers/library_provider.dart';
+import 'package:art3m1s/providers/settings_provider.dart';
 import 'package:art3m1s/screens/player_screen.dart';
 import 'package:art3m1s/services/storage_service.dart';
 import 'package:flutter/material.dart';
@@ -20,6 +22,8 @@ while IFS= read -r command; do
         *'"type":"frame"'*) printf 'RNP1\001\000\000\000\001\000\000\000\377\000\000\377' ;;
         *'"suspended":true'*) printf 'RNS1\000\000\000\000\000\000\000\000' ;;
         *'"suspended":false'*) printf 'RNR1\000\000\000\000\000\000\000\000' ;;
+        *'"type":"translation-mode","enabled":true'*) touch "$3/translation-enabled" ;;
+        *'"type":"translation-mode","enabled":false'*) touch "$3/translation-disabled" ;;
         *'"type":"quit"'*) touch "$3/stopped"; exit 0 ;;
     esac
 done
@@ -70,6 +74,7 @@ void main() {
           path: Directory.fromUri(project).path,
           source: GameSource.directory,
           engine: GameEngineKind.renpy,
+          translationEnabled: name == 'first',
           addedAt: DateTime(2026),
         );
       }
@@ -123,6 +128,23 @@ void main() {
         final players = find.byType(PlayerScreen, skipOffstage: false);
         expect(players, findsOneWidget);
         expect(childMarked(entries.last, 'started'), isFalse);
+
+        final settings = ProviderScope.containerOf(
+          tester.element(players),
+        ).read(settingsProvider.notifier);
+        await settings.setTranslation(
+          const TranslationSettings(mode: TranslationMode.patch),
+        );
+        await until(
+          () => childMarked(entries.first, 'translation-enabled'),
+          'enabling translation reaches the running game',
+        );
+        await settings.setTranslation(const TranslationSettings());
+        await until(
+          () => childMarked(entries.first, 'translation-disabled'),
+          'disabling translation reaches the running game',
+        );
+        expect(childMarked(entries.first, 'stopped'), isFalse);
 
         tester.state<NavigatorState>(find.byType(Navigator)).pop();
         await until(

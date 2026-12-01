@@ -57,8 +57,11 @@ init python:
 screen say(who, what):
     on 'show' action Function(record, 'say ' + what)
     text what id 'what'
+    key 'K_RETURN' action Return(True)
 label start:
     'Awaiting pause.'
+    'Translation enabled later.'
+    'Translation disabled again.'
     $ renpy.pause(hard=True)
 ''';
 
@@ -118,7 +121,12 @@ void main() {
         if (request.uri.path == '/other/responses') {
           await respond(request.response, [
             for (final segment in segments)
-              {'id': segment['id'], 'translation': '另一局的译文'},
+              {
+                'id': segment['id'],
+                'translation': segment['text'] == 'Translation enabled later.'
+                    ? '运行中启用的译文'
+                    : '另一局的译文',
+              },
           ]);
           return;
         }
@@ -162,9 +170,7 @@ void main() {
       File.fromUri(otherRoot.uri.resolve('game/script.rpy'))
         ..createSync(recursive: true)
         ..writeAsStringSync(_otherGame);
-      Future<RenpyEngineRuntime> startOther() async {
-        final other = RenpyEngineRuntime();
-        addTearDown(other.close);
+      Future<void> configureOther(RenpyEngineRuntime other) async {
         other.configureTranslation(
           await TextTranslationService.create(
             settings: TranslationSettings(
@@ -176,6 +182,12 @@ void main() {
             cacheFile: File.fromUri(otherRoot.uri.resolve('cache.pb')),
           ),
         );
+      }
+
+      Future<RenpyEngineRuntime> startOther({bool translate = true}) async {
+        final other = RenpyEngineRuntime();
+        addTearDown(other.close);
+        if (translate) await configureOther(other);
         await other.prepareProject(
           projectPath: otherRoot.path,
           isArchive: false,
@@ -215,9 +227,10 @@ void main() {
         );
       }
 
-      void pressKey(int key) {
-        runtime.feedKey(key, true);
-        runtime.feedKey(key, false);
+      void pressKey(int key, {RenpyEngineRuntime? active}) {
+        final session = active ?? runtime;
+        session.feedKey(key, true);
+        session.feedKey(key, false);
       }
 
       await waitFor('say 你好，{i}Lin{/i}！');
@@ -261,6 +274,30 @@ void main() {
       File.fromUri(otherRoot.uri.resolve('events.txt')).deleteSync();
       final restarted = await startOther();
       await waitFor('say 另一局的译文', active: restarted, project: otherRoot);
+      await restarted.close();
+
+      File.fromUri(otherRoot.uri.resolve('events.txt')).deleteSync();
+      final live = await startOther(translate: false);
+      await waitFor('say Awaiting pause.', active: live, project: otherRoot);
+      await live.setSessionState(EngineSessionState.suspended);
+      await live.waitForPlaybackToStop();
+      await configureOther(live);
+      await live.setSessionState(EngineSessionState.active);
+      final liveResume = Stopwatch()..start();
+      while (!live.isAcceptingInput &&
+          liveResume.elapsed < const Duration(seconds: 2)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(live.isAcceptingInput, isTrue);
+      pressKey(13, active: live);
+      await waitFor('say 运行中启用的译文', active: live, project: otherRoot);
+      live.configureTranslation(null);
+      pressKey(13, active: live);
+      await waitFor(
+        'say Translation disabled again.',
+        active: live,
+        project: otherRoot,
+      );
     },
   );
 }

@@ -226,8 +226,7 @@ class Bridge:
             if value is not None:
                 pygame.event.set_blocked(value)
 
-        if self.translate:
-            self.install_translation()
+        self.install_translation()
 
         threading.Thread(target=self.read_input, daemon=True, name='art3m1s-input').start()
 
@@ -239,13 +238,13 @@ class Bridge:
 
         def prefix_suffix(speaker, thing, prefix, text, suffix):
             # Translate before interpolation and parsing the dialogue's control tags.
-            if thing == 'what' and not renpy.warp.warping:
+            if self.translate and thing == 'what' and not renpy.warp.warping:
                 text = self.translate_texts([text])[0]
             return original_prefix_suffix(speaker, thing, prefix, text, suffix)
 
         @functools.wraps(original_menu)
         def display_menu(items, *args, **kwargs):
-            if kwargs.get('predict_only'):
+            if not self.translate or kwargs.get('predict_only'):
                 return original_menu(items, *args, **kwargs)
             items = list(items)
             labels = self.translate_texts(label for label, _ in items)
@@ -266,7 +265,7 @@ class Bridge:
         ids = {}
         requests = []
         with self.translation_condition:
-            if self.translation_interrupted:
+            if not self.translate or self.translation_interrupted:
                 return originals
             for text in dict.fromkeys(text for text in originals if isinstance(text, str)):
                 if not TEXT_TOKENS.sub('', text).strip():
@@ -339,6 +338,16 @@ class Bridge:
                     if not isinstance(command, dict):
                         continue
                     kind = command.get('type')
+                    if kind == 'translation-mode':
+                        enabled = command.get('enabled')
+                        if isinstance(enabled, bool):
+                            with self.translation_condition:
+                                self.translate = enabled
+                                if not enabled:
+                                    self.translation_pending.clear()
+                                    self.translation_replies.clear()
+                                    self.translation_condition.notify()
+                        continue
                     if kind == 'translation':
                         ident = command.get('id')
                         text = command.get('text')
