@@ -77,14 +77,16 @@ class RenpyBridgeTest(unittest.TestCase):
         bridge.queue_command({'type': 'text', 'text': 'Before pause'})
         bridge.queue_command({'type': 'suspend', 'suspended': True})
 
-        def resume():
-            self.assertEqual(output.getvalue()[:4], b'RNS1')
-            bridge.queue_command({'type': 'suspend', 'suspended': False})
-            bridge.queue_command({'type': 'text', 'text': 'After resume'})
+        def resume_after_pause():
+            if output.getvalue() == module.HEADER.pack(b'RNS1', 0, 0):
+                bridge.queue_command({'type': 'suspend', 'suspended': False})
+                bridge.queue_command({'type': 'text', 'text': 'After resume'})
 
-        with patch.object(output, 'flush', side_effect=resume):
+        with patch.object(output, 'flush', side_effect=resume_after_pause):
             self.assertEqual(interface.event_poll().type, redraw)
             self.assertEqual(interface.event_poll(), event(text_input, text='After resume'))
+        self.assertEqual(output.getvalue(), module.HEADER.pack(b'RNS1', 0, 0)
+                         + module.HEADER.pack(b'RNR1', 0, 0))
 
     def test_resume_after_losing_sdl_wake(self):
         module = load_bridge()

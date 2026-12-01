@@ -19,6 +19,7 @@ while IFS= read -r command; do
     case "$command" in
         *'"type":"frame"'*) printf 'RNP1\001\000\000\000\001\000\000\000\377\000\000\377' ;;
         *'"suspended":true'*) printf 'RNS1\000\000\000\000\000\000\000\000' ;;
+        *'"suspended":false'*) printf 'RNR1\000\000\000\000\000\000\000\000' ;;
         *'"type":"quit"'*) touch "$3/stopped"; exit 0 ;;
     esac
 done

@@ -43,6 +43,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   Completer<void>? _pauseApplied;
   Completer<void>? _activation;
   Timer? _pauseTimeout;
+  Timer? _resumeTimeout;
   EngineSessionState _sessionState = EngineSessionState.active;
   int _nextFrameAtMs = 0;
   int _width = 0;
@@ -99,6 +100,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     if (_process == null || _sentSuspended) return;
     if (!_send({'type': 'suspend', 'suspended': true})) return;
     _sentSuspended = true;
+    _completeResume();
     _startupTimer?.cancel();
     _startupTimer = null;
     final applied = _pauseApplied = Completer<void>();
@@ -122,6 +124,11 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     applied.complete();
   }
 
+  void _completeResume() {
+    _resumeTimeout?.cancel();
+    _resumeTimeout = null;
+  }
+
   Future<void> _resumeAfterPauses() async {
     // Widget updates can mark the incoming session active in the same turn
     // in which they tell the outgoing session to pause.
@@ -133,6 +140,13 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       if (!_suspended && _send({'type': 'suspend', 'suspended': false})) {
         _sentSuspended = false;
         _startFirstFrameTimeout();
+        _resumeTimeout = Timer(
+          _width == 0 ? _startupTimeout : const Duration(seconds: 10),
+          () {
+            Log.warn('[Ren’Py] 等待恢复确认超时');
+            unawaited(close());
+          },
+        );
       }
     } finally {
       _resumeQueued = false;
@@ -247,6 +261,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
           _finishStartup();
         },
         onPaused: _completePause,
+        onResumed: _completeResume,
         onTranslation: _translate,
       );
       var bridgeFailed = false;
@@ -291,6 +306,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
           }
           _fail(StateError('Ren’Py 进程退出（$code）'));
           _completePause();
+          _completeResume();
           unawaited(_removeTemporary());
         }),
       );
@@ -350,6 +366,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   Future<void> _stopProcess() async {
     _send(const {'type': 'quit'});
     _closed = true;
+    _completeResume();
     configureTranslation(null);
     _stopping.complete();
     _activation?.complete();

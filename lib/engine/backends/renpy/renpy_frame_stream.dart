@@ -6,10 +6,16 @@ typedef RenpyFrame = ({int width, int height, Uint8List pixels});
 
 /// Decodes RGBA frames and bridge messages from the child process.
 final class RenpyFrameStream {
-  RenpyFrameStream(this.onFrame, {this.onPaused, this.onTranslation});
+  RenpyFrameStream(
+    this.onFrame, {
+    this.onPaused,
+    this.onResumed,
+    this.onTranslation,
+  });
 
   final void Function(RenpyFrame) onFrame;
   final void Function()? onPaused;
+  final void Function()? onResumed;
   final void Function(int id, String source)? onTranslation;
   final Uint8List _header = Uint8List(12);
   Uint8List? _payload;
@@ -43,6 +49,10 @@ final class RenpyFrameStream {
         final type = fields.getUint32(0);
         if (type == 0x524e5331 && fields.getUint64(4) == 0) {
           onPaused?.call();
+          continue;
+        }
+        if (type == 0x524e5231 && fields.getUint64(4) == 0) {
+          onResumed?.call();
           continue;
         }
         if (type == 0x524e5431) {

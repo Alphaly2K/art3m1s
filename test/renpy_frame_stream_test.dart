@@ -8,10 +8,12 @@ void main() {
   test('Ren’Py reads split and interleaved bridge messages', () {
     final frames = <RenpyFrame>[];
     var pauses = 0;
+    var resumes = 0;
     final requests = <(int, String)>[];
     final stream = RenpyFrameStream(
       frames.add,
       onPaused: () => pauses++,
+      onResumed: () => resumes++,
       onTranslation: (id, source) => requests.add((id, source)),
     );
     final packet = [82, 78, 80, 49, 1, 0, 0, 0, 1, 0, 0, 0, 12, 34, 56, 255];
@@ -25,9 +27,11 @@ void main() {
     final request = [82, 78, 84, 49, 42, 0, 0, 0, source.length, 0, 0, 0];
     stream.add([...ack.sublist(6), ...request, source.first]);
     expect(requests, isEmpty);
-    stream.add([...source.skip(1), ...packet]);
+    final resumed = [82, 78, 82, 49, 0, 0, 0, 0, 0, 0, 0, 0];
+    stream.add([...source.skip(1), ...resumed, ...packet]);
     expect(requests, [(42, '翻訳')]);
     expect(pauses, 1);
+    expect(resumes, 1);
     expect(frames.length, 2);
     expect(frames.first.width, 1);
     expect(frames.first.height, 1);

@@ -33,7 +33,12 @@ while IFS= read -r command; do
             printf 'RNS1\000\000\000\000\000\000\000\000'
             ;;
         *'"suspended":false'*)
+            if [ -e "$3/drop-resume" ]; then
+                printf '%s\n' resume-requested >> "$3/events"
+                continue
+            fi
             printf '%s\n' resumed >> "$3/events"
+            printf 'RNR1\000\000\000\000\000\000\000\000'
             if [ -e "$3/hold-first-frame" ] && [ -e "$3/unblock-startup" ]; then frame; fi
             ;;
         *'"type":"key"'*)
@@ -235,6 +240,38 @@ void main() {
     },
     skip: !Platform.isMacOS && !Platform.isLinux,
   );
+
+  test('Ren’Py closes a session that fails to resume', () async {
+    final (:root, :prepare, :events, :until, started: _) = await _fixture();
+    final runtime = await prepare('game');
+    File.fromUri(root.uri.resolve('game/drop-resume')).createSync();
+    expect(await runtime.loadProjectBytes(Uint8List(0)), isTrue);
+
+    runtime.setHostSuspended(true);
+    await until(() => events('game').contains('paused'));
+    runZoned(
+      () => runtime.setHostSuspended(false),
+      zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, duration, callback) =>
+            parent.createTimer(
+              zone,
+              duration == const Duration(seconds: 10)
+                  ? const Duration(milliseconds: 200)
+                  : duration,
+              callback,
+            ),
+      ),
+    );
+
+    await until(() => events('game').contains('resume-requested'));
+    await runtime.exited.timeout(const Duration(seconds: 1));
+    expect(events('game'), [
+      'pending',
+      'paused',
+      'resume-requested',
+      'quitting',
+    ]);
+  }, skip: !Platform.isMacOS && !Platform.isLinux);
 
   test('Ren’Py waits for focus without expiring its first frame', () async {
     final (:root, :prepare, :events, :until, :started) = await _fixture();
