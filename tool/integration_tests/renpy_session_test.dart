@@ -20,6 +20,7 @@ const _fixture = r'''
 define config.screen_width = 320
 define config.screen_height = 180
 define config.save_directory = None
+define config.sound_buffer_size = 1024
 init python:
     import os
     from pygame import KEYDOWN, KEYUP, K_b, MOUSEBUTTONDOWN, MOUSEBUTTONUP
