@@ -135,9 +135,14 @@ class Bridge:
         original_draw = interface_type.draw_screen
         original_wait = interface_type.event_wait
         original_poll = interface_type.event_poll
+        non_focusable = 0
+        if sys.platform == 'darwin':
+            # pygame exposes the flag as signed, but set_mode expects uint32.
+            non_focusable = getattr(pygame, 'WINDOW_NOT_FOCUSABLE', 0) & 0xffffffff
 
         def set_mode(resolution=(0, 0), flags=0, *args, **kwargs):
-            flags &= ~pygame.WINDOW_FULLSCREEN_DESKTOP
+            # SDL can show the window before set_mode returns and we can hide it.
+            flags = (flags & ~pygame.WINDOW_FULLSCREEN_DESKTOP) | non_focusable
             result = original_set_mode(resolution, flags, *args, **kwargs)
             window = pygame.display.get_window()
             if window is not None and not window.get_window_flags() & pygame.WINDOW_HIDDEN:
