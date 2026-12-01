@@ -37,6 +37,10 @@ while IFS= read -r command; do
                 printf '%s\n' resume-requested >> "$3/events"
                 continue
             fi
+            if [ -e "$3/hold-resume" ]; then
+                printf '%s\n' resume-requested >> "$3/events"
+                while [ -e "$3/hold-resume" ]; do sleep 0.02; done
+            fi
             printf '%s\n' resumed >> "$3/events"
             printf 'RNR1\000\000\000\000\000\000\000\000'
             if [ -e "$3/hold-first-frame" ] && [ -e "$3/unblock-startup" ]; then frame; fi
@@ -52,6 +56,10 @@ while IFS= read -r command; do
                 while [ -e "$3/drop-input" ]; do sleep 0.02; done
                 exit 0
             fi
+            if [ -e "$3/record-input" ]; then printf '%s\n' "$command" >> "$3/events"; fi
+            ;;
+        *'"type":"button"'*|*'"type":"text"'*)
+            if [ -e "$3/record-input" ]; then printf '%s\n' "$command" >> "$3/events"; fi
             ;;
         *'"type":"quit"'*)
             printf '%s\n' quitting >> "$3/events"
@@ -271,6 +279,46 @@ void main() {
       'resume-requested',
       'quitting',
     ]);
+  }, skip: !Platform.isMacOS && !Platform.isLinux);
+
+  test('Ren’Py discards input until the child confirms resume', () async {
+    final (:root, :prepare, :events, :until, started: _) = await _fixture();
+    final runtime = await prepare('game');
+    final hold = File.fromUri(root.uri.resolve('game/hold-resume'))
+      ..createSync();
+    File.fromUri(root.uri.resolve('game/record-input')).createSync();
+    expect(await runtime.loadProjectBytes(Uint8List(0)), isTrue);
+
+    try {
+      runtime.setHostSuspended(true);
+      await until(() => events('game').contains('paused'));
+      runtime.setHostSuspended(false);
+      await until(() => events('game').contains('resume-requested'));
+      runtime.feedKey(65, true);
+      runtime.feedKey(65, false);
+      runtime.feedClick();
+      final wasAccepted = runtime.feedText('during resume');
+      hold.deleteSync();
+      await until(() => runtime.isAcceptingInput);
+      runtime.feedKey(66, true);
+      runtime.feedKey(66, false);
+      expect(runtime.feedText('after resume'), isTrue);
+      await until(
+        () => events('game').any((line) => line.contains('after resume')),
+      );
+      expect(wasAccepted, isFalse);
+      expect(events('game'), [
+        'pending',
+        'paused',
+        'resume-requested',
+        'resumed',
+        '{"type":"key","scancode":5,"down":true}',
+        '{"type":"key","scancode":5,"down":false}',
+        '{"type":"text","text":"after resume"}',
+      ]);
+    } finally {
+      if (hold.existsSync()) hold.deleteSync();
+    }
   }, skip: !Platform.isMacOS && !Platform.isLinux);
 
   test('Ren’Py waits for focus without expiring its first frame', () async {

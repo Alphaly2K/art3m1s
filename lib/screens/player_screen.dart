@@ -927,6 +927,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       !_ps5MenuOpen &&
       !_bridge.media.isFullscreenVideoBlocking;
 
+  bool get _canSendGameInput =>
+      _canRunGame &&
+      (_bridge is! RenpyEngineRuntime || _bridge.isAcceptingInput);
+
   void _syncGameTicker() {
     final canRun = _canRunGame;
     final bridge = _bridge;
@@ -2075,7 +2079,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       } else {
         _cancelledPointerButtons.retainAll(pressed);
       }
-      if (!_canRunGame) {
+      if (!_canSendGameInput) {
         _cancelledPointerButtons.addAll(pressed);
         return;
       }
@@ -2112,6 +2116,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     // 核心没有独立滚轮入口；宿主保留 Artemis 的滚轮键码 136/137。
     if (!_effectiveInputGate.wheelToKeys) return;
     if (event is! PointerScrollEvent) return;
+    if (_bridge is RenpyEngineRuntime && !_canSendGameInput) return;
     _wheelInput.addScrollDelta(event.scrollDelta.dy);
   }
 
@@ -2134,7 +2139,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
 
     if (_bridge is RenpyEngineRuntime || _bridge is RnscripterEngineRuntime) {
-      if (!_canRunGame) return KeyEventResult.ignored;
+      if (!_canSendGameInput) return KeyEventResult.ignored;
       final key = event.physicalKey;
       if (event is KeyDownEvent) {
         if (event.synthesized) return KeyEventResult.handled;

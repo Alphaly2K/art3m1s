@@ -433,8 +433,17 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     }
   }
 
+  /// The child must have applied resume before accepting new game input.
+  bool get isAcceptingInput =>
+      _width != 0 &&
+      !_suspended &&
+      !_sentSuspended &&
+      _resumeTimeout == null &&
+      !_closed &&
+      !_exit.isCompleted;
+
   bool _sendInput(Map<String, Object> message) =>
-      _width != 0 && !_suspended && !_sentSuspended && _send(message);
+      isAcceptingInput && _send(message);
 
   void _requestFrame() {
     final now = _clock.elapsedMilliseconds;
