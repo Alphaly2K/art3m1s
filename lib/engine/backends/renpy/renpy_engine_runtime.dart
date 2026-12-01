@@ -245,15 +245,26 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
         onPaused: _completePause,
         onTranslation: _translate,
       );
-      process.stdout.listen((chunk) {
+      var framePipeClosed = false;
+      void closeBrokenBridge(Object error) {
         if (_closed || _exit.isCompleted) return;
-        try {
-          frames.add(chunk);
-        } on FormatException catch (error) {
-          _fail(error);
-          process.kill();
-        }
-      }, onError: _fail);
+        framePipeClosed = true;
+        _finishStartup(error);
+        unawaited(close());
+      }
+
+      process.stdout.listen(
+        (chunk) {
+          if (_closed || _exit.isCompleted) return;
+          try {
+            frames.add(chunk);
+          } on FormatException catch (error) {
+            closeBrokenBridge(error);
+          }
+        },
+        onError: closeBrokenBridge,
+        onDone: () => closeBrokenBridge(StateError('Ren’Py 画面连接已关闭')),
+      );
       var stderrTail = '';
       process.stderr.transform(const Utf8Decoder(allowMalformed: true)).listen((
         chunk,
@@ -265,7 +276,9 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       });
       unawaited(
         process.exitCode.then((code) {
-          if (code != 0 && !_closed) Log.warn('[Ren’Py] $code: $stderrTail');
+          if (code != 0 && (!_closed || framePipeClosed)) {
+            Log.warn('[Ren’Py] $code: $stderrTail');
+          }
           _fail(StateError('Ren’Py 进程退出（$code）'));
           _completePause();
           unawaited(_removeTemporary());
