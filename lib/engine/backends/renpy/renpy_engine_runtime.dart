@@ -116,6 +116,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     if (_process == null || _sentSuspended) return;
     if (!_send({'type': 'suspend', 'suspended': true})) return;
     _sentSuspended = true;
+    _latestFrame = null;
     _completeResume();
     _startupTimer?.cancel();
     _startupTimer = null;
@@ -143,6 +144,14 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   void _completeResume() {
     _resumeTimeout?.cancel();
     _resumeTimeout = null;
+  }
+
+  void _onResumed() {
+    _completeResume();
+    if (_playbackReady && _startup != null) {
+      _nextFrameAtMs = 0;
+      _requestFrame();
+    }
   }
 
   Future<void> _resumeAfterPauses() async {
@@ -218,12 +227,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       );
       if (startup == null) return false;
       await startup.future;
-      final frame = _latestFrame;
-      if (frame == null || _closed) return false;
-      _width = frame.width;
-      _height = frame.height;
-      _syncSuspension();
-      return true;
+      return _width != 0 && !_closed;
     } catch (_) {
       if (_process != null) await close();
       rethrow;
@@ -275,12 +279,17 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       startup.future.ignore();
       final frames = RenpyFrameStream(
         (frame) {
-          _latestFrame = frame;
           _framePending = false;
-          _finishStartup();
+          if (!_playbackReady) return;
+          _latestFrame = frame;
+          if (_startup != null) {
+            _width = frame.width;
+            _height = frame.height;
+            _finishStartup();
+          }
         },
         onPaused: _completePause,
-        onResumed: _completeResume,
+        onResumed: _onResumed,
         onTranslation: _translate,
       );
       var bridgeFailed = false;
@@ -448,14 +457,15 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     }
   }
 
-  /// The child must have applied resume before accepting new game input.
-  bool get isAcceptingInput =>
-      _width != 0 &&
+  bool get _playbackReady =>
       !_suspended &&
       !_sentSuspended &&
       _resumeTimeout == null &&
       !_closed &&
       !_exit.isCompleted;
+
+  /// The child must have applied resume before accepting new game input.
+  bool get isAcceptingInput => _width != 0 && _playbackReady;
 
   bool _sendInput(Map<String, Object> message) =>
       isAcceptingInput && _send(message);
@@ -474,7 +484,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
 
   @override
   Uint8List? advanceAndRender(int deltaMs) {
-    if (_suspended || _sentSuspended) return null;
+    if (!_playbackReady) return null;
     final frame = _latestFrame;
     _latestFrame = null;
     _requestFrame();

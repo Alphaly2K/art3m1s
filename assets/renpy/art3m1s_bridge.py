@@ -403,6 +403,8 @@ class Bridge:
                 for channel in audio.all_channels:
                     if channel.paused:
                         channel.pause()
+            # A queued frame request must wait for the redraw below.
+            self.last_capture_revision = self.draw_revision
             interface.force_redraw = True
             self.queue_event(core.REDRAW)
 

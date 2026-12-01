@@ -9,8 +9,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _child = r'''#!/bin/sh
+project=$3
 frame() {
-    printf 'RNP1\001\000\000\000\001\000\000\000\377\000\000\377'
+    if [ -e "$project/green-frame" ]; then
+        printf 'RNP1\001\000\000\000\001\000\000\000\000\377\000\377'
+    else
+        printf 'RNP1\001\000\000\000\001\000\000\000\377\000\000\377'
+    fi
 }
 touch "$3/started"
 if [ -e "$3/request-translation" ]; then
@@ -29,6 +34,10 @@ while IFS= read -r command; do
         *'"suspended":true'*)
             printf '%s\n' pending >> "$3/events"
             while [ -e "$3/hold-pause" ]; do sleep 0.02; done
+            if [ -e "$3/late-first-frame" ]; then
+                rm "$3/hold-first-frame"
+                frame
+            fi
             printf '%s\n' paused >> "$3/events"
             printf 'RNS1\000\000\000\000\000\000\000\000'
             ;;
@@ -319,6 +328,56 @@ void main() {
     } finally {
       if (hold.existsSync()) hold.deleteSync();
     }
+  }, skip: !Platform.isMacOS && !Platform.isLinux);
+
+  test('Ren’Py presents only a fresh frame after confirming resume', () async {
+    final (:root, :prepare, :events, :until, started: _) = await _fixture();
+    final runtime = await prepare('game');
+    final hold = File.fromUri(root.uri.resolve('game/hold-resume'))
+      ..createSync();
+    expect(await runtime.loadProjectBytes(Uint8List(0)), isTrue);
+
+    try {
+      runtime.setHostSuspended(true);
+      await runtime.waitForPlaybackToStop();
+      runtime.setHostSuspended(false);
+      await until(() => events('game').contains('resume-requested'));
+      expect(
+        runtime.advanceAndRender(0),
+        isNull,
+        reason: 'the child has not resumed',
+      );
+      File.fromUri(root.uri.resolve('game/green-frame')).createSync();
+      hold.deleteSync();
+      await until(() => runtime.isAcceptingInput);
+
+      Uint8List? frame;
+      await until(() {
+        frame ??= runtime.advanceAndRender(0);
+        return frame != null;
+      });
+      expect(frame, [0, 255, 0, 255]);
+    } finally {
+      if (hold.existsSync()) hold.deleteSync();
+    }
+  }, skip: !Platform.isMacOS && !Platform.isLinux);
+
+  test('Ren’Py reissues a first frame that arrived during pause', () async {
+    final (:root, :prepare, :events, :until, started: _) = await _fixture();
+    final runtime = await prepare('game');
+    for (final marker in ['hold-first-frame', 'late-first-frame']) {
+      File.fromUri(root.uri.resolve('game/$marker')).createSync();
+    }
+    final loading = runtime.loadProjectBytes(Uint8List(0));
+    await until(() => events('game').contains('requested'));
+    runtime.setHostSuspended(true);
+    await runtime.waitForPlaybackToStop();
+    expect(runtime.stageWidth, 0);
+
+    File.fromUri(root.uri.resolve('game/green-frame')).createSync();
+    runtime.setHostSuspended(false);
+    expect(await loading.timeout(const Duration(seconds: 2)), isTrue);
+    expect(runtime.advanceAndRender(0), [0, 255, 0, 255]);
   }, skip: !Platform.isMacOS && !Platform.isLinux);
 
   test('Ren’Py waits for focus without expiring its first frame', () async {
