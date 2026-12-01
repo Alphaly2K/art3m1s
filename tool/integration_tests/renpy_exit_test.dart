@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 
+import 'package:art3m1s/controllers/ps5_game_sessions.dart';
 import 'package:art3m1s/engine/engine_runtime.dart';
 import 'package:art3m1s/models/game_engine.dart';
 import 'package:art3m1s/models/game_entry.dart';
 import 'package:art3m1s/navigation/player_page_route.dart';
 import 'package:art3m1s/screens/player_screen.dart';
 import 'package:art3m1s/services/logger.dart';
+import 'package:art3m1s/shell/ps5_shell.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -24,40 +27,140 @@ fi
 while IFS= read -r command; do
     case "$command" in
         *'"type":"frame"'*) printf 'RNP1\001\000\000\000\001\000\000\000\377\000\000\377' ;;
-        *'"suspended":true'*) exit 17 ;;
-        *'"type":"quit"'*) exit 0 ;;
+        *'"suspended":true'*)
+            if [ ! -e "$3/resident" ]; then exit 17; fi
+            touch "$3/paused"
+            printf 'RNS1\000\000\000\000\000\000\000\000'
+            ;;
+        *'"suspended":false'*) printf 'RNR1\000\000\000\000\000\000\000\000' ;;
+        *'"type":"quit"'*)
+            touch "$3/quit-requested"
+            while [ -e "$3/hold-quit" ]; do sleep 0.02; done
+            touch "$3/quit-finished"
+            exit 0
+            ;;
     esac
 done
 ''';
 
 void main() {
   final binding = LiveTestWidgetsFlutterBinding();
+  testWidgets('app exit waits for resident and detached Ren’Py processes', (
+    tester,
+  ) async {
+    final root = await _prepareSdk(binding);
+    GameEntry resident(String id) {
+      final project = Directory.fromUri(root.uri.resolve('$id/'));
+      File.fromUri(
+        project.uri.resolve('game/script.rpy'),
+      ).createSync(recursive: true);
+      File.fromUri(project.uri.resolve('resident')).createSync();
+      File.fromUri(project.uri.resolve('hold-quit')).createSync();
+      return GameEntry(
+        id: id,
+        name: id,
+        path: project.path,
+        source: GameSource.directory,
+        engine: GameEngineKind.renpy,
+        addedAt: DateTime(2026),
+      );
+    }
+
+    File marker(GameEntry game, String name) => File('${game.path}/$name');
+    Future<void> until(
+      bool Function() check,
+      String reason, {
+      Duration timeout = const Duration(seconds: 4),
+    }) async {
+      final clock = Stopwatch()..start();
+      while (!check() && clock.elapsed < timeout) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(check(), isTrue, reason: reason);
+    }
+
+    final outgoing = resident('outgoing');
+    final active = resident('active');
+    final detached = resident('detached');
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(const ProviderScope(child: Ps5ShellApp()));
+    final scope = find.byType(Ps5GameSessionScope);
+    Future<void> activate(GameEntry game) async {
+      tester.widget<Ps5GameSessionScope>(scope).activate(game);
+      await tester.pump();
+      await until(
+        () => find
+            .descendant(
+              of: find.byType(PlayerScreen),
+              matching: find.byType(RawImage),
+            )
+            .evaluate()
+            .any((element) => (element.widget as RawImage).image != null),
+        '${game.id} presented its first frame',
+      );
+    }
+
+    Future<AppExitResponse>? exit;
+    try {
+      await activate(outgoing);
+      await activate(active);
+      expect(marker(outgoing, 'paused').existsSync(), isTrue);
+      var exitReady = false;
+      exit = binding.handleRequestAppExit().then((response) {
+        exitReady = true;
+        return response;
+      });
+      await until(
+        () =>
+            marker(outgoing, 'quit-requested').existsSync() &&
+            marker(active, 'quit-requested').existsSync(),
+        'both children receive quit while the older child is still closing',
+        timeout: const Duration(milliseconds: 1200),
+      );
+      expect(exitReady, isFalse);
+      marker(outgoing, 'hold-quit').deleteSync();
+      await until(
+        () => marker(outgoing, 'quit-finished').existsSync(),
+        'older child closed',
+      );
+      expect(exitReady, isFalse, reason: 'the active child is still closing');
+      marker(active, 'hold-quit').deleteSync();
+      expect(await exit, AppExitResponse.exit);
+      expect(marker(active, 'quit-finished').existsSync(), isTrue);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(const ProviderScope(child: Ps5ShellApp()));
+      await activate(detached);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await until(
+        () => marker(detached, 'quit-requested').existsSync(),
+        'closing the player requests quit',
+      );
+      exitReady = false;
+      exit = binding.handleRequestAppExit().then((response) {
+        exitReady = true;
+        return response;
+      });
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(exitReady, isFalse, reason: 'the detached child is still closing');
+      marker(detached, 'hold-quit').deleteSync();
+      expect(await exit, AppExitResponse.exit);
+      expect(marker(detached, 'quit-finished').existsSync(), isTrue);
+    } finally {
+      for (final game in [outgoing, active, detached]) {
+        final hold = marker(game, 'hold-quit');
+        if (hold.existsSync()) hold.deleteSync();
+      }
+      await exit;
+      await binding.handleRequestAppExit();
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  }, skip: !Platform.isMacOS && !Platform.isLinux);
+
   testWidgets('Ren’Py ends the right session when its child exits', (
     tester,
   ) async {
-    final root = Directory.systemTemp.createTempSync('art3m1s-renpy-exit-');
-    addTearDown(() => root.deleteSync(recursive: true));
-    final support = Directory.fromUri(root.uri.resolve('support/'))
-      ..createSync();
-    File.fromUri(
-      support.uri.resolve('.storage-layout-v2'),
-    ).writeAsStringSync('2');
-    const paths = MethodChannel('plugins.flutter.io/path_provider');
-    final messenger = binding.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(paths, (_) async => support.path);
-    addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
-
-    final sdk = root.uri.resolve('sdk/');
-    final launcher = File.fromUri(sdk.resolve('renpy.py'));
-    launcher.createSync(recursive: true);
-    // Supply the synthetic interpreter under each supported Unix SDK layout.
-    for (final platform in ['mac-universal', 'linux-x86_64', 'linux-aarch64']) {
-      final interpreter = File.fromUri(sdk.resolve('lib/py3-$platform/python'))
-        ..createSync(recursive: true)
-        ..writeAsStringSync(_child);
-      final chmod = await Process.run('chmod', ['u+x', interpreter.path]);
-      expect(chmod.exitCode, 0, reason: '${chmod.stderr}');
-    }
+    final root = await _prepareSdk(binding);
     Directory createProject(String name, {bool holdStartup = false}) {
       final project = Directory.fromUri(root.uri.resolve('$name/'));
       File.fromUri(
@@ -70,11 +173,6 @@ void main() {
     }
 
     final game = createProject('project');
-    // ignore: invalid_use_of_visible_for_testing_member
-    SharedPreferences.setMockInitialValues({
-      'renpy_sdk_path': launcher.parent.path,
-    });
-
     Future<void> until(bool Function() check, String description) async {
       final clock = Stopwatch()..start();
       while (!check() && clock.elapsed < const Duration(seconds: 3)) {
@@ -206,4 +304,34 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     }
   }, skip: !Platform.isMacOS && !Platform.isLinux);
+}
+
+Future<Directory> _prepareSdk(LiveTestWidgetsFlutterBinding binding) async {
+  final root = Directory.systemTemp.createTempSync('art3m1s-renpy-exit-');
+  addTearDown(() => root.deleteSync(recursive: true));
+  final support = Directory.fromUri(root.uri.resolve('support/'))..createSync();
+  File.fromUri(
+    support.uri.resolve('.storage-layout-v2'),
+  ).writeAsStringSync('2');
+  const paths = MethodChannel('plugins.flutter.io/path_provider');
+  final messenger = binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(paths, (_) async => support.path);
+  addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
+
+  final sdk = root.uri.resolve('sdk/');
+  final launcher = File.fromUri(sdk.resolve('renpy.py'));
+  launcher.createSync(recursive: true);
+  // Supply the synthetic interpreter under each supported Unix SDK layout.
+  for (final platform in ['mac-universal', 'linux-x86_64', 'linux-aarch64']) {
+    final interpreter = File.fromUri(sdk.resolve('lib/py3-$platform/python'))
+      ..createSync(recursive: true)
+      ..writeAsStringSync(_child);
+    final chmod = await Process.run('chmod', ['u+x', interpreter.path]);
+    expect(chmod.exitCode, 0, reason: '${chmod.stderr}');
+  }
+  // ignore: invalid_use_of_visible_for_testing_member
+  SharedPreferences.setMockInitialValues({
+    'renpy_sdk_path': launcher.parent.path,
+  });
+  return root;
 }

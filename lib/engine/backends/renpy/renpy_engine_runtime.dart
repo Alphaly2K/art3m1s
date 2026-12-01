@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart'
+    show WidgetsBinding, WidgetsBindingObserver;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../models/game_engine.dart';
@@ -21,6 +24,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   static const _bridgeAsset = 'assets/renpy/art3m1s_bridge.py';
   // Starting or resuming one child must wait for the outgoing child to pause.
   static final _playbackBarriers = <Future<void>>{};
+  static final _appExit = _RenpyAppExit();
   static const _startupTimeout = Duration(seconds: 45);
   final _stopping = Completer<void>();
   final Stopwatch _clock = Stopwatch();
@@ -167,6 +171,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
 
   @override
   Future<void> initialize() async {
+    if (_closed || !_appExit.track(this)) return;
     _initialized = true;
   }
 
@@ -188,7 +193,9 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     String platform = 'WINDOWS',
   }) {
     final project = _project;
-    if (project == null || _closed) return Future.value(false);
+    if (project == null || _closed || !_appExit.track(this)) {
+      return Future.value(false);
+    }
     return _loading ??= _loadProject(project);
   }
 
@@ -374,7 +381,15 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   @override
   void shutdown() => unawaited(close());
 
-  Future<void> close() => _closing ??= _stopProcess();
+  Future<void> close() => _closing ??= _shutdown();
+
+  Future<void> _shutdown() async {
+    try {
+      await _stopProcess();
+    } finally {
+      _appExit.untrack(this);
+    }
+  }
 
   Future<void> _stopProcess() async {
     _send(const {'type': 'quit'});
@@ -607,4 +622,37 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       _inputGate.keyboard &&
       text.runes.every((rune) => rune >= 32 && rune != 127) &&
       _sendInput({'type': 'text', 'text': text});
+}
+
+/// Flutter awaits app-exit observers in order. Request each Ren’Py shutdown
+/// before waiting for any child, including children whose player was removed.
+final class _RenpyAppExit with WidgetsBindingObserver {
+  final _sessions = <RenpyEngineRuntime>{};
+  bool _exiting = false;
+
+  bool track(RenpyEngineRuntime runtime) {
+    if (_exiting) return false;
+    if (_sessions.isEmpty) WidgetsBinding.instance.addObserver(this);
+    _sessions.add(runtime);
+    return true;
+  }
+
+  void untrack(RenpyEngineRuntime runtime) {
+    if (_sessions.remove(runtime) && _sessions.isEmpty) {
+      WidgetsBinding.instance.removeObserver(this);
+    }
+  }
+
+  @override
+  Future<AppExitResponse> didRequestAppExit() async {
+    _exiting = true;
+    try {
+      await Future.wait([
+        for (final runtime in _sessions.toList()) runtime.close(),
+      ]);
+      return AppExitResponse.exit;
+    } finally {
+      _exiting = false;
+    }
+  }
 }

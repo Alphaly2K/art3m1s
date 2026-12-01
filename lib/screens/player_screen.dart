@@ -335,10 +335,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       _closing = true;
       _syncGameTicker();
       await runtime.close();
-    } else if (_bridge case final RenpyEngineRuntime runtime) {
+    } else if (_bridge is RenpyEngineRuntime) {
       _closing = true;
+      if (!_sessionChanged.isCompleted) _sessionChanged.complete();
       _syncGameTicker();
-      await runtime.close();
     }
     return ui.AppExitResponse.exit;
   }
