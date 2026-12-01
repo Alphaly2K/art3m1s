@@ -15,11 +15,22 @@ SwiftUI 目录服务的合成输入验证可在安装 Xcode 命令行工具的 m
 
 ## Ren’Py 会话
 
-在 macOS 桌面运行，使用官方 Ren’Py 8.5.3 或 8.6.2 SDK。测试创建两个合成游戏，验证画面、键盘、菜单与后台暂停、会话切换和退出。将 `RENPY_TEST_SDK` 指向解压后的 SDK 根目录。以下环境变量跳过测试游戏的标题菜单，并把生成文件留在临时目录。
+在可用的桌面图形和声音设备上运行。使用与本机平台和架构匹配的官方 Ren’Py 8 SDK，将 `RENPY_TEST_SDK` 指向包含 `renpy.py` 和 SDK 运行时的目录。测试会生成两个游戏和各自的音轨，验证切换会话、打开菜单和应用退到后台时的暂停与恢复。恢复会话时，音轨应从暂停的位置继续播放。
+
+在 macOS 或 Linux 上使用 shell。
 
 ```sh
 RENPY_TEST_SDK=/absolute/path/to/renpy-sdk RENPY_SKIP_MAIN_MENU=1 \
 RENPY_DISABLE_BACKUPS='I take responsibility for this.' \
+flutter test tool/integration_tests/renpy_session_test.dart
+```
+
+在 Windows 上使用 PowerShell。
+
+```powershell
+$env:RENPY_TEST_SDK = 'C:\path\to\renpy-sdk'
+$env:RENPY_SKIP_MAIN_MENU = '1'
+$env:RENPY_DISABLE_BACKUPS = 'I take responsibility for this.'
 flutter test tool/integration_tests/renpy_session_test.dart
 ```
 

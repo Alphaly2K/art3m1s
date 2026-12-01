@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:art3m1s/controllers/ps5_game_sessions.dart';
 import 'package:art3m1s/models/game_engine.dart';
@@ -23,15 +24,42 @@ init python:
     def record(event):
         with open(os.path.join(config.basedir, 'events.txt'), 'a') as output:
             output.write(event + '\n')
-    config.periodic_callbacks.append(lambda: record('tick'))
+    def tick():
+        record('tick')
+        position = renpy.music.get_pos(channel='music')
+        if position is not None and position >= 0:
+            record('audio ' + str(round(position * 1000)))
+    config.periodic_callbacks.append(tick)
     config.quit_callbacks.append(lambda: record('quit'))
 screen probe():
     key 'K_a' action Function(record, 'key')
 label start:
     $ record('start')
     scene expression Solid('#b6379e')
+    play music 'session.wav' loop
     call screen probe
 ''';
+
+// Silent PCM exercises the SDK's playback clock without needing game assets.
+Uint8List _sessionAudio() {
+  const sampleRate = 22050;
+  const payloadSize = 30 * sampleRate * 2;
+  final bytes = Uint8List(44 + payloadSize);
+  final header = ByteData.sublistView(bytes);
+  bytes.setRange(0, 4, ascii.encode('RIFF'));
+  header.setUint32(4, bytes.length - 8, Endian.little);
+  bytes.setRange(8, 16, ascii.encode('WAVEfmt '));
+  header.setUint32(16, 16, Endian.little);
+  header.setUint16(20, 1, Endian.little); // PCM format.
+  header.setUint16(22, 1, Endian.little); // Mono.
+  header.setUint32(24, sampleRate, Endian.little);
+  header.setUint32(28, sampleRate * 2, Endian.little);
+  header.setUint16(32, 2, Endian.little);
+  header.setUint16(34, 16, Endian.little);
+  bytes.setRange(36, 40, ascii.encode('data'));
+  header.setUint32(40, payloadSize, Endian.little);
+  return bytes;
+}
 
 void main() {
   final binding = LiveTestWidgetsFlutterBinding();
@@ -39,7 +67,15 @@ void main() {
     tester,
   ) async {
     final sdk = Platform.environment['RENPY_TEST_SDK'];
-    if (sdk == null) throw StateError('Set RENPY_TEST_SDK to a Ren’Py 8 SDK.');
+    if (sdk == null || sdk.isEmpty) {
+      throw StateError('Set RENPY_TEST_SDK to a native Ren’Py 8 SDK root.');
+    }
+    final sdkRoot = Directory(sdk).absolute;
+    if (!File.fromUri(sdkRoot.uri.resolve('renpy.py')).existsSync()) {
+      throw StateError(
+        'RENPY_TEST_SDK must point to the directory containing renpy.py.',
+      );
+    }
     final root = Directory.systemTemp.createTempSync('art3m1s-renpy-test-');
     addTearDown(() => root.deleteSync(recursive: true));
     final support = Directory.fromUri(root.uri.resolve('support/'))
@@ -52,7 +88,8 @@ void main() {
     messenger.setMockMethodCallHandler(paths, (_) async => support.path);
     addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
     // ignore: invalid_use_of_visible_for_testing_member
-    SharedPreferences.setMockInitialValues({'renpy_sdk_path': sdk});
+    SharedPreferences.setMockInitialValues({'renpy_sdk_path': sdkRoot.path});
+    final audio = _sessionAudio();
 
     GameEntry createGame(String id) {
       final directory = Directory.fromUri(root.uri.resolve('$id/game/'));
@@ -60,6 +97,9 @@ void main() {
       File.fromUri(
         directory.uri.resolve('script.rpy'),
       ).writeAsStringSync(_fixture);
+      File.fromUri(
+        directory.uri.resolve('session.wav'),
+      ).writeAsBytesSync(audio);
       return GameEntry(
         id: id,
         name: id,
@@ -72,19 +112,29 @@ void main() {
 
     final one = createGame('one');
     final two = createGame('two');
-    int read(GameEntry entry, String event) {
-      final file = File('${entry.path}/events.txt');
-      if (!file.existsSync()) return 0;
-      return const LineSplitter()
-          .convert(file.readAsStringSync())
-          .where((line) => line == event)
-          .length;
+    List<String> events(GameEntry entry) {
+      final file = File.fromUri(
+        Directory(entry.path).uri.resolve('events.txt'),
+      );
+      return file.existsSync() ? file.readAsLinesSync() : const [];
     }
+
+    int read(GameEntry entry, String event) =>
+        events(entry).where((line) => line == event).length;
+
+    List<int> audioPositions(GameEntry entry) => [
+      for (final line in events(entry))
+        if (line.startsWith('audio ')) ?int.tryParse(line.substring(6)),
+    ];
+
+    bool isPlaying(GameEntry entry) =>
+        read(entry, 'start') == 1 &&
+        (audioPositions(entry).lastOrNull ?? 0) >= 300;
 
     String diagnostics() => [
       'lifecycle=${binding.lifecycleState}',
       for (final entry in [one, two]) ...[
-        '${entry.id}: starts=${read(entry, 'start')} ticks=${read(entry, 'tick')} quits=${read(entry, 'quit')}',
+        '${entry.id}: starts=${read(entry, 'start')} ticks=${read(entry, 'tick')} audio=${audioPositions(entry).lastOrNull}ms quits=${read(entry, 'quit')}',
         for (final name in ['log.txt', 'traceback.txt'])
           if (File('${entry.path}/$name').existsSync())
             File('${entry.path}/$name').readAsStringSync(),
@@ -116,14 +166,34 @@ void main() {
       await tester.pump();
     }
 
-    Future<void> expectPaused(GameEntry entry) async {
+    Future<({int count, int position})> expectPaused(GameEntry entry) async {
       await passTime(200);
       final ticks = read(entry, 'tick');
-      await passTime(260);
+      final positions = audioPositions(entry);
+      expect(positions, isNotEmpty, reason: '${entry.id} did not play audio');
+      await passTime(360);
       expect(
         read(entry, 'tick'),
         ticks,
         reason: '${entry.id} advanced while paused',
+      );
+      return (count: positions.length, position: positions.last);
+    }
+
+    Future<void> expectAudioResumed(
+      GameEntry entry,
+      ({int count, int position}) paused,
+    ) async {
+      List<int> afterResume() =>
+          audioPositions(entry).skip(paused.count).toList();
+      await until(
+        () => (afterResume().lastOrNull ?? 0) >= paused.position + 150,
+        '${entry.id} audio advances after resuming',
+      );
+      expect(
+        afterResume().first,
+        inInclusiveRange(paused.position, paused.position + 300),
+        reason: '${entry.id} audio should continue from its paused position',
       );
     }
 
@@ -132,10 +202,7 @@ void main() {
     try {
       activate(one);
       await tester.pump();
-      await until(
-        () => read(one, 'start') == 1 && read(one, 'tick') >= 10,
-        'first Ren’Py session startup',
-      );
+      await until(() => isPlaying(one), 'first Ren’Py session startup');
       await until(
         () => find
             .byType(RawImage)
@@ -156,18 +223,14 @@ void main() {
 
       activate(two);
       await tester.pump();
-      await until(
-        () => read(two, 'start') == 1 && read(two, 'tick') >= 10,
-        'second Ren’Py session startup',
-      );
-      await expectPaused(one);
+      await until(() => isPlaying(two), 'second Ren’Py session startup');
+      final onePaused = await expectPaused(one);
 
       activate(one);
       await tester.pump();
-      final ticks = read(one, 'tick');
-      await until(() => read(one, 'tick') > ticks, 'first session resumes');
+      final twoPaused = await expectPaused(two);
+      await expectAudioResumed(one, onePaused);
       expect(read(one, 'start'), 1);
-      await expectPaused(two);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
       await until(() => read(one, 'key') == 2, 'resumed session key');
 
@@ -175,14 +238,16 @@ void main() {
       binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.widget<Ps5PlayerMenu>(find.byType(Ps5PlayerMenu)).onResume();
       await tester.pump();
-      await expectPaused(one);
+      final oneBackgrounded = await expectPaused(one);
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      final afterBackground = read(one, 'tick');
-      await until(
-        () => read(one, 'tick') > afterBackground,
-        'foreground resumes only the active session',
-      );
+      await expectAudioResumed(one, oneBackgrounded);
       await expectPaused(two);
+
+      activate(two);
+      await tester.pump();
+      await expectAudioResumed(two, twoPaused);
+      expect(read(two, 'start'), 1);
+      await expectPaused(one);
     } finally {
       await binding.handleRequestAppExit();
       await tester.pumpWidget(const SizedBox());
