@@ -29,6 +29,9 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   bool _exited = false;
   Future<void>? _closing;
   bool _framePending = false;
+  bool _hostSuspended = false;
+  bool _sentSuspended = false;
+  EngineSessionState _sessionState = EngineSessionState.active;
   int _nextFrameAtMs = 0;
   int _width = 0;
   int _height = 0;
@@ -42,6 +45,40 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   int get stageWidth => _width;
   @override
   int get stageHeight => _height;
+
+  @override
+  Set<EngineSessionState> get supportedSessionStates => const {
+    EngineSessionState.active,
+    EngineSessionState.frozen,
+    EngineSessionState.suspended,
+  };
+
+  @override
+  EngineSessionState get sessionState => _sessionState;
+
+  @override
+  Future<EngineSessionState> setSessionState(EngineSessionState state) async {
+    _sessionState = state == EngineSessionState.hibernated
+        ? EngineSessionState.suspended
+        : state;
+    _syncSuspension();
+    return _sessionState;
+  }
+
+  void setHostSuspended(bool suspended) {
+    _hostSuspended = suspended;
+    _syncSuspension();
+  }
+
+  bool get _suspended => _hostSuspended || !_sessionState.isRunning;
+
+  void _syncSuspension() {
+    // Keep startup's initial frame request runnable even if hidden.
+    if (_width == 0 || _sentSuspended == _suspended) return;
+    if (_send({'type': 'suspend', 'suspended': _suspended})) {
+      _sentSuspended = _suspended;
+    }
+  }
 
   @override
   Future<void> initialize() async {
@@ -131,6 +168,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       if (frame == null || _closed) return false;
       _width = frame.width;
       _height = frame.height;
+      _syncSuspension();
       return true;
     } finally {
       if (_process == null) await _removeTemporary();
@@ -188,6 +226,9 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     }
   }
 
+  bool _sendInput(Map<String, Object> message) =>
+      _width != 0 && !_suspended && _send(message);
+
   void _requestFrame() {
     final now = _clock.elapsedMilliseconds;
     if (_framePending || now < _nextFrameAtMs) return;
@@ -200,6 +241,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
 
   @override
   Uint8List? advanceAndRender(int deltaMs) {
+    if (_suspended) return null;
     final frame = _latestFrame;
     _latestFrame = null;
     _requestFrame();
@@ -217,7 +259,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     if (!_inputGate.mouseMove || _width == 0 || _height == 0) return;
     _x = (x / _width).clamp(0.0, 1.0);
     _y = (y / _height).clamp(0.0, 1.0);
-    _send({'type': 'move', 'x': _x, 'y': _y});
+    _sendInput({'type': 'move', 'x': _x, 'y': _y});
   }
 
   @override
@@ -228,7 +270,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       3 => 2,
       _ => button,
     };
-    _send({
+    _sendInput({
       'type': 'button',
       'button': sdlButton,
       'down': pressed,
@@ -249,9 +291,9 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     _x = (x / _width).clamp(0.0, 1.0);
     _y = (y / _height).clamp(0.0, 1.0);
     if (phase == 1) {
-      _send({'type': 'move', 'x': _x, 'y': _y});
+      _sendInput({'type': 'move', 'x': _x, 'y': _y});
     } else {
-      _send({
+      _sendInput({
         'type': 'button',
         'button': 1,
         'down': phase == 0,
@@ -293,14 +335,14 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       _ => null,
     };
     if (scancode != null) {
-      _send({'type': 'key', 'scancode': scancode, 'down': pressed});
+      _sendInput({'type': 'key', 'scancode': scancode, 'down': pressed});
     }
   }
 
   @override
   void feedWheel(double deltaX, double deltaY) {
     if (_inputGate.wheelToKeys) {
-      _send({'type': 'wheel', 'x': deltaX.round(), 'y': deltaY.round()});
+      _sendInput({'type': 'wheel', 'x': deltaX.round(), 'y': deltaY.round()});
     }
   }
 
@@ -308,5 +350,5 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   bool feedText(String text) =>
       _inputGate.keyboard &&
       text.runes.every((rune) => rune >= 32 && rune != 127) &&
-      _send({'type': 'text', 'text': text});
+      _sendInput({'type': 'text', 'text': text});
 }

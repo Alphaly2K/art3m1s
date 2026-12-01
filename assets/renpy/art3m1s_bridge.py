@@ -10,6 +10,7 @@ import pathlib
 import struct
 import sys
 import threading
+from collections import deque
 
 
 HEADER = struct.Struct('<4sII')
@@ -56,6 +57,33 @@ def rgba_pixels(surface, pygame):
     return width, height, b''.join(pixels[y * stride:y * stride + line] for y in range(height))
 
 
+class GameClock:
+    """Subtract host pauses from the clocks used by the display core."""
+
+    def __init__(self, source):
+        self.source = source
+        self.pause_started = None
+        self.pause_duration = 0.0
+
+    def __getattr__(self, name):
+        return getattr(self.source, name)
+
+    def set_suspended(self, suspended):
+        if suspended:
+            self.pause_started = (self.source.perf_counter(), self.source.time())
+        else:
+            self.pause_duration += self.source.perf_counter() - self.pause_started[0]
+            self.pause_started = None
+
+    def perf_counter(self):
+        now = self.pause_started[0] if self.pause_started else self.source.perf_counter()
+        return now - self.pause_duration
+
+    def time(self):
+        now = self.pause_started[1] if self.pause_started else self.source.time()
+        return now - self.pause_duration
+
+
 class Bridge:
     def __init__(self, renpy, pygame, output):
         self.renpy = renpy
@@ -68,7 +96,10 @@ class Bridge:
         self.frame_requested = False
         self.draw_revision = 0
         self.last_capture_revision = -1
-        self.quit_requested = False
+        self.suspended = False
+        self.events = deque()
+        self.commands = deque()
+        self.commands_lock = threading.Lock()
         self.wake_event = None
         self.ready = threading.Event()
 
@@ -78,7 +109,10 @@ class Bridge:
         hide = hide_window_function(pygame)
         original_set_mode = pygame.display.set_mode
         original_mouse_pos = pygame.mouse.get_pos
-        interface_type = renpy.display.core.Interface
+        core = renpy.display.core
+        self.clock = GameClock(core.time)
+        core.time = self.clock
+        interface_type = core.Interface
         original_draw = interface_type.draw_screen
         original_wait = interface_type.event_wait
         original_poll = interface_type.event_poll
@@ -115,10 +149,28 @@ class Bridge:
 
         def read_engine_event(interface, read):
             while True:
-                self.capture(interface)
-                event = read(interface)
-                if event.type != self.wake_event:
+                if not self.suspended:
+                    self.capture(interface)
+                    if self.events:
+                        interface.last_event = self.events.popleft()
+                        return interface.last_event
+                with self.commands_lock:
+                    command = self.commands.popleft() if self.commands else None
+                if command is not None:
+                    try:
+                        self.handle(interface, command)
+                    except (TypeError, ValueError, OverflowError):
+                        pass
+                    continue
+
+                event = (original_wait if self.suspended else read)(interface)
+                if event.type == self.wake_event:
+                    continue
+                if not self.suspended:
                     return event
+                if event.type == getattr(pygame, 'RENDERDEVICERESET', None):
+                    interface.gl_context_objects_lost = True
+                    interface.display_reset = True
 
         def wait(interface):
             return read_engine_event(interface, original_wait)
@@ -143,8 +195,6 @@ class Bridge:
         threading.Thread(target=self.read_input, daemon=True, name='art3m1s-input').start()
 
     def capture(self, interface):
-        if self.quit_requested:
-            self.renpy.exports.quit()
         if (not self.frame_requested or interface.surftree is None
                 or self.last_capture_revision == self.draw_revision):
             return
@@ -167,16 +217,61 @@ class Bridge:
                     command = json.loads(line)
                     if isinstance(command, dict):
                         self.ready.wait()
-                        self.handle(command)
-                        if self.quit_requested:
+                        self.queue_command(command)
+                        if command.get('type') == 'quit':
                             return
                 except (ValueError, TypeError, OverflowError):
                     continue
         self.ready.wait()
-        self.handle({'type': 'quit'})
+        self.queue_command({'type': 'quit'})
 
-    def post(self, event_type, **fields):
-        self.pygame.event.post(self.pygame.event.Event(event_type, **fields))
+    def queue_command(self, command):
+        # Ren'Py can drain SDL's queue on a display change. Use SDL only to wake it.
+        with self.commands_lock:
+            wake = not self.commands
+            self.commands.append(command)
+        if wake:
+            self.pygame.event.post(self.pygame.event.Event(self.wake_event))
+
+    def queue_event(self, event_type, **fields):
+        self.events.append(self.pygame.event.Event(event_type, **fields))
+
+    def set_suspended(self, interface, suspended):
+        if suspended == self.suspended:
+            return
+        renpy = self.renpy
+        pygame = self.pygame
+        core = renpy.display.core
+        audio = renpy.audio.audio
+        self.suspended = suspended
+        self.clock.set_suspended(suspended)
+        if suspended:
+            audio.pause_all()
+            for event in (core.PERIODIC, core.REDRAW, core.TIMEEVENT):
+                pygame.time.set_timer(event, 0)
+            pygame.event.clear((core.PERIODIC, core.REDRAW, core.TIMEEVENT))
+            self.release_inputs(interface)
+        else:
+            pygame.time.set_timer(core.PERIODIC, core.PERIODIC_INTERVAL)
+            if interface.timeout_time is not None:
+                remaining = min(interface.timeout_time - core.get_time(), 3600)
+                pygame.time.set_timer(core.TIMEEVENT, max(1, int(remaining * 1000 + 1)))
+            audio.unpause_all()
+            interface.force_redraw = True
+            self.queue_event(core.REDRAW)
+
+    def release_inputs(self, interface):
+        renpy = self.renpy
+        pygame = self.pygame
+        # Cancel held input without sending mouse-up actions to a game screen.
+        if self.buttons:
+            renpy.display.focus.set_grab(None)
+            self.buttons.clear()
+        for scancode in tuple(self.scancodes):
+            event = self.key_event(scancode, False)
+            renpy.display.behavior.skipping(event)
+        pygame.key.set_mods(pygame.key.get_mods() & (pygame.KMOD_NUM | pygame.KMOD_CAPS))
+        interface.mod = 0
 
     def pixel_position(self, position=None):
         if position is None:
@@ -194,23 +289,31 @@ class Bridge:
         new_pos = self.pixel_position()
         return new_pos, tuple(new - old for new, old in zip(new_pos, old_pos))
 
-    def handle(self, command):
+    def handle(self, interface, command):
         pygame = self.pygame
         kind = command.get('type')
-        if kind == 'frame':
-            if not self.frame_requested:
-                self.frame_requested = True
-                self.post(self.wake_event)
+        if kind == 'quit':
+            self.renpy.exports.quit()
+        elif kind == 'suspend':
+            suspended = command.get('suspended')
+            if isinstance(suspended, bool):
+                self.set_suspended(interface, suspended)
+        elif kind == 'frame':
+            self.frame_requested = True
+        elif self.suspended:
+            return
         elif kind == 'move':
             pos, rel = self.move(command)
             buttons = tuple(index in self.buttons for index in (1, 2, 3))
-            self.post(pygame.MOUSEMOTION, pos=pos, rel=rel, buttons=buttons, touch=False, which=0)
+            self.queue_event(pygame.MOUSEMOTION, pos=pos, rel=rel, buttons=buttons, touch=False, which=0)
         elif kind == 'button':
             button = int(command.get('button', 1))
             if button not in (1, 2, 3):
                 return
             pos, _ = self.move(command)
             down = bool(command.get('down'))
+            if not down and button not in self.buttons:
+                return
             (self.buttons.add if down else self.buttons.discard)(button)
             self.click(button, pos, down)
         elif kind == 'wheel':
@@ -222,26 +325,24 @@ class Bridge:
                     self.click(button, pos, True)
                     self.click(button, pos, False)
             elif x or y:
-                self.post(pygame.MOUSEWHEEL, x=x, y=y, pos=self.pixel_position(),
+                self.queue_event(pygame.MOUSEWHEEL, x=x, y=y, pos=self.pixel_position(),
                           touch=False, which=0, flipped=False)
         elif kind == 'key':
-            self.key(int(command.get('scancode', 0)), bool(command.get('down')))
+            scancode = int(command.get('scancode', 0))
+            down = bool(command.get('down'))
+            if 0 < scancode < 512 and (down or scancode in self.scancodes):
+                self.events.append(self.key_event(scancode, down))
         elif kind == 'text':
             text = command.get('text')
             if isinstance(text, str) and text:
-                self.post(pygame.TEXTINPUT, text=text)
-        elif kind == 'quit':
-            self.quit_requested = True
-            self.post(self.wake_event)
+                self.queue_event(pygame.TEXTINPUT, text=text)
 
     def click(self, button, pos, down):
         pygame = self.pygame
-        self.post(pygame.MOUSEBUTTONDOWN if down else pygame.MOUSEBUTTONUP,
+        self.queue_event(pygame.MOUSEBUTTONDOWN if down else pygame.MOUSEBUTTONUP,
                   button=button, pos=pos, touch=False, which=0, clicks=1)
 
-    def key(self, scancode, down):
-        if not 0 < scancode < 512:
-            return
+    def key_event(self, scancode, down):
         pygame = self.pygame
         repeat = down and scancode in self.scancodes
         (self.scancodes.add if down else self.scancodes.discard)(scancode)
@@ -258,8 +359,8 @@ class Bridge:
             keycode = 127
         else:
             keycode = scancode | (1 << 30)
-        self.post(pygame.KEYDOWN if down else pygame.KEYUP, key=keycode,
-                  scancode=scancode, mod=modifiers, unicode='', repeat=repeat)
+        return pygame.event.Event(pygame.KEYDOWN if down else pygame.KEYUP, key=keycode,
+                                  scancode=scancode, mod=modifiers, unicode='', repeat=repeat)
 
 
 def main():

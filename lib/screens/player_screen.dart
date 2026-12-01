@@ -206,6 +206,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       onDialogRequested: _showEngineDialog,
       onWindowAction: _handleEngineWindowAction,
     );
+    if (_bridge is RenpyEngineRuntime) {
+      final lifecycle = WidgetsBinding.instance.lifecycleState;
+      _appActive = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    }
     if (_reportsEngineWindowState && Platform.isMacOS) {
       _syncArtemisVisibility(WidgetsBinding.instance.lifecycleState);
       _windowDelegate = WindowManipulator.addNSWindowDelegate(
@@ -242,6 +246,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     WidgetsBinding.instance.addObserver(this);
     _keyboardCtrl.addListener(_onKeyboardInput);
     _lockOrientation();
+    _syncGameTicker();
     _init();
   }
 
@@ -817,15 +822,18 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   }
 
   void _syncGameTicker() {
-    final shouldRun =
-        _gameLoopStarted &&
+    final canRun =
         !_closing &&
         _appActive &&
         !_windowMinimized &&
         _sessionReadyToRun &&
         !_ps5MenuOpen &&
         !_bridge.media.isFullscreenVideoBlocking;
-    if (shouldRun) {
+    if (_bridge case final RenpyEngineRuntime runtime) {
+      runtime.setHostSuspended(!canRun);
+      if (!canRun) _wheelInput.clear();
+    }
+    if (canRun && _gameLoopStarted) {
       if (_gameTicker.isActive) return;
       // Paused/background/fullscreen-video time does not belong to the script
       // clock. Resume at the next vsync instead of catching paused time up.
@@ -1111,9 +1119,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   void _freezeToHome() {
     final callback = widget.onFreezeToHome;
-    if (callback == null || widget.engine == GameEngineKind.renpy) {
+    if (callback == null) {
       _closePlayer();
       return;
+    }
+    if (_bridge is RenpyEngineRuntime) {
+      _sessionReadyToRun = false;
+      _syncGameTicker();
     }
     if (_ps5MenuOpen) setState(() => _ps5MenuOpen = false);
     callback();
@@ -1157,7 +1169,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _syncGameTicker();
     if (!open) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_closing) _gameFocusNode.requestFocus();
+        if (mounted && !_closing && _sessionReadyToRun && !_ps5MenuOpen) {
+          _gameFocusNode.requestFocus();
+        }
       });
     }
   }

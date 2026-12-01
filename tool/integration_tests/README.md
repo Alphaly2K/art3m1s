@@ -13,6 +13,16 @@
 
 SwiftUI 目录服务的合成输入验证可在安装 Xcode 命令行工具的 macOS 上运行 `bash tool/native_host_tests/run.sh`，无需游戏、core library 或模拟器。它覆盖导入冲突、重复扫描保留配置、旧数据恢复、路径边界和翻译关闭行为；归档读取使用拒绝加载的测试替身。
 
+## Ren’Py 会话
+
+在 macOS 桌面运行，使用官方 Ren’Py 8.6.2 SDK。测试创建两个合成游戏，验证画面、键盘、菜单与后台暂停、会话切换和退出。将 `RENPY_TEST_SDK` 指向解压后的 SDK 根目录。以下环境变量跳过测试游戏的标题菜单，并把生成文件留在临时目录。
+
+```sh
+RENPY_TEST_SDK=/absolute/path/to/renpy-sdk RENPY_SKIP_MAIN_MENU=1 \
+RENPY_DISABLE_BACKUPS='I take responsibility for this.' \
+flutter test tool/integration_tests/renpy_session_test.dart
+```
+
 ## RFVP 播放器版本
 
 Flutter 优先使用 RFVP v2。旧动态库只提供 v1 时，播放器自动使用 v1。构建时传入
