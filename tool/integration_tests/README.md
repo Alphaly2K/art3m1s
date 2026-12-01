@@ -177,3 +177,7 @@ build/macos/Build/Products/Debug/art3m1s.app/Contents/MacOS/art3m1s
 使用合成场景检查两种效果同帧绘制的窗口纹理和脚本截图。此检查不进入默认测试范围。
 
 用上述 SDK 和环境变量运行 `flutter test tool/integration_tests/renpy_translation_test.dart` 可核对译文、分支选择、文本标签与插值。该测试生成自己的游戏和对照文件，通过本机回环接口模拟在线供应商，并验证等待在线应答时仍能暂停和退出。
+
+### RNScripter 窗口请求
+
+在 macOS 上构建 Core 的 RNScripter Host 动态库，将 `ART3M1S_RNSCRIPTER_LIBRARY` 指向该库，然后运行 `flutter test tool/integration_tests/rnscripter_window_test.dart`。测试使用生成的脚本，对照全屏和窗口请求的顺序，并检查脚本会等待 Host 完成窗口操作。
