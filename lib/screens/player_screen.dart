@@ -2095,6 +2095,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     if (key == LogicalKeyboardKey.arrowDown) return 40;
     if (key == LogicalKeyboardKey.pageUp) return 33;
     if (key == LogicalKeyboardKey.pageDown) return 34;
+    if (key == LogicalKeyboardKey.insert) return 45;
     if (key == LogicalKeyboardKey.controlLeft ||
         key == LogicalKeyboardKey.controlRight) {
       return 17;
