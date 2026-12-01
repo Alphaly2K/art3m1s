@@ -10,6 +10,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 const _child = r'''#!/bin/sh
 project=$3
+check_inherited_pipes() (
+    trap '' PIPE
+    attempts=0
+    while [ ! -e "$project/check-inherited-pipes" ] && [ "$attempts" -lt 150 ]; do
+        attempts=$((attempts + 1))
+        sleep 0.02
+    done
+    [ -e "$project/check-inherited-pipes" ] || exit 0
+    if printf '%s\n' inherited-output; then touch "$project/stdout-open"; fi
+    if printf '%s\n' inherited-error >&2; then touch "$project/stderr-open"; fi
+    touch "$project/inherited-pipes-checked"
+)
 frame() {
     if [ -e "$project/green-frame" ]; then
         printf 'RNP1\001\000\000\000\001\000\000\000\000\377\000\377'
@@ -73,6 +85,7 @@ while IFS= read -r command; do
         *'"type":"quit"'*)
             printf '%s\n' quitting >> "$3/events"
             while [ -e "$3/hold-quit" ]; do sleep 0.02; done
+            if [ -e "$3/keep-output-open" ]; then check_inherited_pipes & fi
             exit 0
             ;;
     esac
@@ -254,6 +267,24 @@ void main() {
       runtime.configureTranslation(null);
       await fixture.until(() => fixture.events('game').isNotEmpty);
       expect(fixture.events('game'), ['{"type":"translation","id":1}']);
+    },
+    skip: !Platform.isMacOS && !Platform.isLinux,
+  );
+
+  test(
+    'Ren’Py releases output pipes on exit when a game helper inherits them',
+    () async {
+      final (:root, :prepare, :until, events: _, started: _) = await _fixture();
+      final runtime = await prepare('game');
+      File marker(String name) => File.fromUri(root.uri.resolve('game/$name'));
+      marker('keep-output-open').createSync();
+      expect(await runtime.loadProjectBytes(Uint8List(0)), isTrue);
+
+      await runtime.close();
+      marker('check-inherited-pipes').createSync();
+      await until(() => marker('inherited-pipes-checked').existsSync());
+      expect(marker('stdout-open').existsSync(), isFalse);
+      expect(marker('stderr-open').existsSync(), isFalse);
     },
     skip: !Platform.isMacOS && !Platform.isLinux,
   );

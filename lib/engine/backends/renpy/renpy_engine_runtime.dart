@@ -30,6 +30,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   final Stopwatch _clock = Stopwatch();
   final _exit = Completer<void>();
   Process? _process;
+  Future<void>? _processCleanup;
   Directory? _temporary;
   Future<void>? _temporaryCleanup;
   String? _project;
@@ -307,7 +308,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
           onError: (Object error, StackTrace _) => closeBrokenBridge(error),
         ),
       );
-      process.stdout.listen(
+      final stdout = process.stdout.listen(
         (chunk) {
           if (_closed || _exit.isCompleted) return;
           try {
@@ -320,25 +321,28 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
         onDone: () => closeBrokenBridge(StateError('Ren’Py 画面连接已关闭')),
       );
       var stderrTail = '';
-      process.stderr.transform(const Utf8Decoder(allowMalformed: true)).listen((
-        chunk,
-      ) {
-        stderrTail += chunk;
-        if (stderrTail.length > 4096) {
-          stderrTail = stderrTail.substring(stderrTail.length - 4096);
+      final stderr = process.stderr
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .listen((chunk) {
+            stderrTail += chunk;
+            if (stderrTail.length > 4096) {
+              stderrTail = stderrTail.substring(stderrTail.length - 4096);
+            }
+          });
+      _processCleanup = process.exitCode.then((code) async {
+        if (code != 0 && (!_closed || bridgeFailed)) {
+          Log.warn('[Ren’Py] $code: $stderrTail');
         }
+        _fail(StateError('Ren’Py 进程退出（$code）'));
+        _completePause();
+        _completeResume();
+        // A game helper can inherit the write ends after Ren’Py exits.
+        await Future.wait([
+          stdout.cancel(),
+          stderr.cancel(),
+          _removeTemporary(),
+        ]);
       });
-      unawaited(
-        process.exitCode.then((code) {
-          if (code != 0 && (!_closed || bridgeFailed)) {
-            Log.warn('[Ren’Py] $code: $stderrTail');
-          }
-          _fail(StateError('Ren’Py 进程退出（$code）'));
-          _completePause();
-          _completeResume();
-          unawaited(_removeTemporary());
-        }),
-      );
       _clock.start();
       if (translateAtLaunch != _translationEnabled) _sendTranslationMode();
       _requestFrame();
@@ -435,7 +439,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       await _waitForExit(process);
     } finally {
       _playbackBarriers.remove(playbackEnded);
-      await _removeTemporary();
+      await _processCleanup;
     }
   }
 
