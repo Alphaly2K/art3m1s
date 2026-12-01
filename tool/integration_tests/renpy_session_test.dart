@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:art3m1s/controllers/ps5_game_sessions.dart';
 import 'package:art3m1s/models/game_engine.dart';
@@ -206,6 +207,24 @@ void main() {
       return pointer;
     }
 
+    void synchronizeKey(
+      PhysicalKeyboardKey physical,
+      LogicalKeyboardKey logical,
+    ) {
+      for (final type in [ui.KeyEventType.down, ui.KeyEventType.up]) {
+        tester.platformDispatcher.onKeyData!(
+          ui.KeyData(
+            timeStamp: Duration.zero,
+            type: type,
+            physical: physical.usbHidUsage,
+            logical: logical.keyId,
+            character: null,
+            synthesized: true,
+          ),
+        );
+      }
+    }
+
     Future<void> inputBarrier(GameEntry entry) async {
       final presses = read(entry, 'key');
       await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
@@ -262,6 +281,9 @@ void main() {
       await inputBarrier(one);
 
       await menu();
+      expect(find.byType(Ps5PlayerMenu), findsOneWidget);
+      synchronizeKey(PhysicalKeyboardKey.escape, LogicalKeyboardKey.escape);
+      await tester.pump();
       expect(find.byType(Ps5PlayerMenu), findsOneWidget);
       await expectPaused(one);
       tester.widget<Ps5PlayerMenu>(find.byType(Ps5PlayerMenu)).onExit();
@@ -335,6 +357,19 @@ void main() {
       expect(read(two, 'mouse up'), 0);
       expect(read(two, 'b down'), 2);
       expect(read(two, 'b up'), 0);
+
+      synchronizeKey(PhysicalKeyboardKey.keyB, LogicalKeyboardKey.keyB);
+      await inputBarrier(two);
+      expect(read(two, 'b down'), 2);
+      expect(read(two, 'b up'), 0);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      synchronizeKey(PhysicalKeyboardKey.tab, LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(find.byType(Ps5PlayerMenu), findsNothing);
 
       final freshPointer = await tester.startGesture(
         tester.getCenter(gameImage),

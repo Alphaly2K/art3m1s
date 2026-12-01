@@ -854,16 +854,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   void _syncGameTicker() {
     final canRun = _canRunGame;
-    if (_bridge case final RenpyEngineRuntime runtime) {
-      runtime.setHostSuspended(!canRun);
-      if (!canRun) {
-        _wheelInput.clear();
-        _sessionHeldKeys.clear();
-        _releasePointerButtons(suspending: true);
-      }
+    final bridge = _bridge;
+    if (bridge is RenpyEngineRuntime) {
+      bridge.setHostSuspended(!canRun);
+    } else if (bridge is RnscripterEngineRuntime) {
+      bridge.setHostSuspended(!canRun);
     }
-    if (_bridge case final RnscripterEngineRuntime runtime) {
-      runtime.setHostSuspended(!canRun);
+    if (!canRun &&
+        (bridge is RenpyEngineRuntime || bridge is RnscripterEngineRuntime)) {
+      _wheelInput.clear();
+      _sessionHeldKeys.clear();
+      _releasePointerButtons(suspending: true);
     }
     if (canRun && _gameLoopStarted) {
       if (_gameTicker.isActive) return;
@@ -2039,6 +2040,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       if (!_canRunGame) return KeyEventResult.ignored;
       final key = event.physicalKey;
       if (event is KeyDownEvent) {
+        if (event.synthesized) return KeyEventResult.handled;
         _sessionHeldKeys.add(key);
       } else if (event is KeyUpEvent) {
         if (!_sessionHeldKeys.remove(key)) return KeyEventResult.handled;

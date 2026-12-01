@@ -36,7 +36,7 @@ class Ps5PlayerRouteGuard extends StatelessWidget {
       return KeyEventResult.handled;
     }
     if (!opensMenu(event)) return KeyEventResult.ignored;
-    if (event is KeyDownEvent) onToggleMenu();
+    if (event is KeyDownEvent && !event.synthesized) onToggleMenu();
     return KeyEventResult.handled;
   }
 
@@ -150,7 +150,9 @@ class _Ps5PlayerMenuState extends State<Ps5PlayerMenu> {
   KeyEventResult _handleMenuKey(FocusNode _, KeyEvent event) {
     // 只在首次按下时切换。Tab / 手柄菜单键的长按 repeat 不能在菜单刚打开
     // 后马上又把它关掉，这是“时灵时不灵”的主要原因。
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent || event.synthesized) {
+      return KeyEventResult.ignored;
+    }
     if (_isToggle(event) || _isGamepadMenu(event)) {
       _resume();
       return KeyEventResult.handled;
