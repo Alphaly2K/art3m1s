@@ -184,6 +184,7 @@ void main() {
       );
       await expectPaused(two);
     } finally {
+      await binding.handleRequestAppExit();
       await tester.pumpWidget(const SizedBox());
       await until(
         () =>

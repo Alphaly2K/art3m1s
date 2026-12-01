@@ -21,6 +21,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   final Stopwatch _clock = Stopwatch();
   Process? _process;
   Directory? _temporary;
+  Future<void>? _temporaryCleanup;
   String? _project;
   RenpyFrame? _latestFrame;
   Completer<void>? _startup;
@@ -181,9 +182,10 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     _startup = null;
   }
 
-  Future<void> _removeTemporary() async {
+  Future<void> _removeTemporary() => _temporaryCleanup ??= _deleteBridge();
+
+  Future<void> _deleteBridge() async {
     final temp = _temporary;
-    _temporary = null;
     if (temp == null) return;
     try {
       await temp.delete(recursive: true);
@@ -212,6 +214,8 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       } on TimeoutException {
         process.kill(ProcessSignal.sigkill);
       }
+    } finally {
+      await _removeTemporary();
     }
   }
 
