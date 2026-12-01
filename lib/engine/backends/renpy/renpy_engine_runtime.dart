@@ -203,6 +203,8 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     required String? sdkPath,
     required String scriptPath,
   }) async {
+    // Project and SDK lookup can finish independently of session handoff.
+    final command = await RenpyLauncher.embeddedCommand(project, sdkPath);
     while (!_closed) {
       if (_suspended) {
         await (_activation ??= Completer<void>()).future;
@@ -219,12 +221,12 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     final launching = Completer<void>();
     _playbackBarriers.add(launching.future);
     try {
-      final process = await RenpyLauncher.startEmbedded(
-        project,
-        sdkPath: sdkPath,
-        bridgePath: scriptPath,
-        translationEnabled: _translation?.hostTranslationEnabled ?? false,
-      );
+      final process = await Process.start(command.executable, [
+        scriptPath,
+        command.sdk,
+        command.project,
+        if (_translation?.hostTranslationEnabled ?? false) '--translate',
+      ], workingDirectory: command.sdk);
       if (_closed) {
         process.kill();
         await _waitForExit(process);

@@ -52,21 +52,6 @@ final class RenpyLauncher {
     throw const RenpySdkRequired('找不到本机可用的 Ren’Py 8 SDK 运行时。');
   }
 
-  static Future<Process> startEmbedded(
-    String path, {
-    required String? sdkPath,
-    required String bridgePath,
-    bool translationEnabled = false,
-  }) async {
-    final command = await embeddedCommand(path, sdkPath);
-    return Process.start(command.executable, [
-      bridgePath,
-      command.sdk,
-      command.project,
-      if (translationEnabled) '--translate',
-    ], workingDirectory: command.sdk);
-  }
-
   static Future<bool> canLaunchPackaged(String path) async {
     final game = await _findGame(path);
     return (Platform.isMacOS && game.application != null) ||

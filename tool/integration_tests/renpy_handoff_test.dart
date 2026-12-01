@@ -85,6 +85,37 @@ void main() {
       if (hold.existsSync()) hold.deleteSync();
     }
   }, skip: !Platform.isMacOS && !Platform.isLinux);
+  test('A slow Ren’Py lookup does not delay the selected game', () async {
+    final fixture = await _fixture();
+    final first = await fixture.prepare('a');
+    final latest = await fixture.prepare('b');
+    final directory = _DelayedListing(
+      Directory.fromUri(fixture.root.uri.resolve('a/')),
+    );
+    final ioZone = Zone.current;
+    final firstLoad = IOOverrides.runZoned(
+      () => first.loadProjectBytes(Uint8List(0)),
+      createDirectory: (path) => path == directory.path
+          ? directory
+          : ioZone.run(() => Directory(path)),
+    );
+
+    try {
+      await directory.listening.future.timeout(const Duration(seconds: 3));
+      await first.setSessionState(EngineSessionState.suspended);
+      expect(
+        await latest
+            .loadProjectBytes(Uint8List(0))
+            .timeout(const Duration(seconds: 3)),
+        isTrue,
+      );
+    } finally {
+      directory.release.complete();
+      await first.close();
+      expect(await firstLoad, isFalse);
+    }
+  }, skip: !Platform.isMacOS && !Platform.isLinux);
+
   test('Ren’Py waits for focus without expiring its first frame', () async {
     final (:root, :prepare, :events, :until, :started) = await _fixture();
     final runtime = await prepare('game');
@@ -196,4 +227,28 @@ _fixture() async {
     until: until,
     started: started,
   );
+}
+
+final class _DelayedListing extends Fake implements Directory {
+  _DelayedListing(this.directory);
+
+  final Directory directory;
+  final listening = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  String get path => directory.path;
+
+  @override
+  Directory get absolute => this;
+
+  @override
+  Stream<FileSystemEntity> list({
+    bool recursive = false,
+    bool followLinks = true,
+  }) async* {
+    listening.complete();
+    await release.future;
+    yield* directory.list(recursive: recursive, followLinks: followLinks);
+  }
 }
