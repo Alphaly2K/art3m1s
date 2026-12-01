@@ -178,7 +178,7 @@ void main() {
     skip: !Platform.isMacOS && !Platform.isLinux,
   );
 
-  test('A slow Ren’Py lookup does not delay the selected game', () async {
+  test('A slow Ren’Py lookup does not delay switching or closing', () async {
     final fixture = await _fixture();
     final first = await fixture.prepare('a');
     final latest = await fixture.prepare('b');
@@ -202,10 +202,12 @@ void main() {
             .timeout(const Duration(seconds: 3)),
         isTrue,
       );
+      await first.close().timeout(const Duration(seconds: 1));
+      expect(await firstLoad, isFalse);
+      expect(fixture.started('a'), isFalse);
     } finally {
       directory.release.complete();
       await first.close();
-      expect(await firstLoad, isFalse);
     }
   }, skip: !Platform.isMacOS && !Platform.isLinux);
 

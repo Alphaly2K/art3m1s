@@ -203,8 +203,12 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     required String? sdkPath,
     required String scriptPath,
   }) async {
-    // Project and SDK lookup can finish independently of session handoff.
-    final command = await RenpyLauncher.embeddedCommand(project, sdkPath);
+    // Closing can discard the lookup while the filesystem is still responding.
+    final command = await Future.any([
+      RenpyLauncher.embeddedCommand(project, sdkPath),
+      _stopping.future.then((_) => null),
+    ]);
+    if (command == null) return null;
     while (!_closed) {
       if (_suspended) {
         await (_activation ??= Completer<void>()).future;
