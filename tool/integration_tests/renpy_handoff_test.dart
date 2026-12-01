@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -7,17 +8,29 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _child = r'''#!/bin/sh
+frame() {
+    printf 'RNP1\001\000\000\000\001\000\000\000\377\000\000\377'
+}
 touch "$3/started"
 while IFS= read -r command; do
     case "$command" in
-        *'"type":"frame"'*) printf 'RNP1\001\000\000\000\001\000\000\000\377\000\000\377' ;;
+        *'"type":"frame"'*)
+            if [ -e "$3/hold-first-frame" ]; then
+                printf '%s\n' requested >> "$3/events"
+            else
+                frame
+            fi
+            ;;
         *'"suspended":true'*)
             printf '%s\n' pending >> "$3/events"
             while [ -e "$3/hold-pause" ]; do sleep 0.02; done
             printf '%s\n' paused >> "$3/events"
             printf 'RNS1\000\000\000\000\000\000\000\000'
             ;;
-        *'"suspended":false'*) printf '%s\n' resumed >> "$3/events" ;;
+        *'"suspended":false'*)
+            printf '%s\n' resumed >> "$3/events"
+            if [ -e "$3/hold-first-frame" ] && [ -e "$3/unblock-startup" ]; then frame; fi
+            ;;
         *'"type":"quit"'*) exit 0 ;;
     esac
 done
@@ -26,54 +39,8 @@ done
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   test('Ren’Py waits for a pause before the latest resume', () async {
-    final root = Directory.systemTemp.createTempSync('art3m1s-renpy-switch-');
-    addTearDown(() => root.deleteSync(recursive: true));
-    final sdk = root.uri.resolve('sdk/');
-    final launcher = File.fromUri(sdk.resolve('renpy.py'))
-      ..createSync(recursive: true);
-    for (final platform in ['mac-universal', 'linux-x86_64', 'linux-aarch64']) {
-      final interpreter = File.fromUri(sdk.resolve('lib/py3-$platform/python'))
-        ..createSync(recursive: true)
-        ..writeAsStringSync(_child);
-      final chmod = await Process.run('chmod', ['u+x', interpreter.path]);
-      expect(chmod.exitCode, 0, reason: '${chmod.stderr}');
-    }
-    // ignore: invalid_use_of_visible_for_testing_member
-    SharedPreferences.setMockInitialValues({
-      RenpyEngineRuntime.sdkPreferenceKey: launcher.parent.path,
-    });
-
-    Future<RenpyEngineRuntime> prepare(String name) async {
-      final project = root.uri.resolve('$name/');
-      File.fromUri(
-        project.resolve('game/script.rpy'),
-      ).createSync(recursive: true);
-      final runtime = RenpyEngineRuntime();
-      addTearDown(runtime.close);
-      await runtime.prepareProject(
-        projectPath: Directory.fromUri(project).path,
-        isArchive: false,
-        environmentPatchEnabled: false,
-        platform: 'TEST',
-      );
-      return runtime;
-    }
-
-    List<String> events(String game) {
-      final journal = File.fromUri(root.uri.resolve('$game/events'));
-      return journal.existsSync() ? journal.readAsLinesSync() : const [];
-    }
-
-    Future<void> until(bool Function() done) async {
-      final deadline = Stopwatch()..start();
-      while (!done() && deadline.elapsed < const Duration(seconds: 3)) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
-      expect(done(), isTrue, reason: 'A ${events('a')} B ${events('b')}');
-    }
-
-    bool started(String game) =>
-        File.fromUri(root.uri.resolve('$game/started')).existsSync();
+    final fixture = await _fixture();
+    final (:root, :prepare, :events, :until, :started) = fixture;
     final a = await prepare('a');
     final b = await prepare('b');
     final cancelled = await prepare('cancelled');
@@ -118,4 +85,115 @@ void main() {
       if (hold.existsSync()) hold.deleteSync();
     }
   }, skip: !Platform.isMacOS && !Platform.isLinux);
+  test('Ren’Py waits for focus without expiring its first frame', () async {
+    final (:root, :prepare, :events, :until, :started) = await _fixture();
+    final runtime = await prepare('game');
+    File.fromUri(root.uri.resolve('game/hold-first-frame')).createSync();
+
+    Object? outcome;
+    final loading = runZoned(
+      () => runtime.loadProjectBytes(Uint8List(0)),
+      zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, duration, callback) {
+          return parent.createTimer(
+            zone,
+            duration == const Duration(seconds: 45)
+                ? const Duration(milliseconds: 450)
+                : duration,
+            callback,
+          );
+        },
+      ),
+    );
+    unawaited(
+      loading.then<void>(
+        (loaded) => outcome = loaded,
+        onError: (Object error) => outcome = error,
+      ),
+    );
+    await until(() => started('game') && events('game').contains('requested'));
+    runtime.setHostSuspended(true);
+    await until(() => events('game').contains('paused'));
+    await Future<void>.delayed(const Duration(milliseconds: 540));
+    expect(outcome, isNull);
+
+    File.fromUri(root.uri.resolve('game/unblock-startup')).createSync();
+    runtime.setHostSuspended(false);
+    expect(await loading.timeout(const Duration(seconds: 2)), isTrue);
+    expect(events('game'), ['requested', 'pending', 'paused', 'resumed']);
+  }, skip: !Platform.isMacOS && !Platform.isLinux);
+}
+
+Future<
+  ({
+    Directory root,
+    Future<RenpyEngineRuntime> Function(String) prepare,
+    List<String> Function(String) events,
+    Future<void> Function(bool Function()) until,
+    bool Function(String) started,
+  })
+>
+_fixture() async {
+  final root = Directory.systemTemp.createTempSync('art3m1s-renpy-switch-');
+  addTearDown(() => root.deleteSync(recursive: true));
+  final sdk = root.uri.resolve('sdk/');
+  final launcher = File.fromUri(sdk.resolve('renpy.py'))
+    ..createSync(recursive: true);
+  for (final platform in ['mac-universal', 'linux-x86_64', 'linux-aarch64']) {
+    final interpreter = File.fromUri(sdk.resolve('lib/py3-$platform/python'))
+      ..createSync(recursive: true)
+      ..writeAsStringSync(_child);
+    final chmod = await Process.run('chmod', ['u+x', interpreter.path]);
+    expect(chmod.exitCode, 0, reason: '${chmod.stderr}');
+  }
+  // ignore: invalid_use_of_visible_for_testing_member
+  SharedPreferences.setMockInitialValues({
+    RenpyEngineRuntime.sdkPreferenceKey: launcher.parent.path,
+  });
+
+  Future<RenpyEngineRuntime> prepare(String name) async {
+    final project = root.uri.resolve('$name/');
+    File.fromUri(
+      project.resolve('game/script.rpy'),
+    ).createSync(recursive: true);
+    final runtime = RenpyEngineRuntime();
+    addTearDown(runtime.close);
+    await runtime.prepareProject(
+      projectPath: Directory.fromUri(project).path,
+      isArchive: false,
+      environmentPatchEnabled: false,
+      platform: 'TEST',
+    );
+    return runtime;
+  }
+
+  List<String> events(String game) {
+    final journal = File.fromUri(root.uri.resolve('$game/events'));
+    return journal.existsSync() ? journal.readAsLinesSync() : const [];
+  }
+
+  Future<void> until(bool Function() done) async {
+    final deadline = Stopwatch()..start();
+    while (!done() && deadline.elapsed < const Duration(seconds: 3)) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(
+      done(),
+      isTrue,
+      reason:
+          '${[
+            for (final name in ['a', 'b', 'game']) '$name ${events(name)}',
+          ]}',
+    );
+  }
+
+  bool started(String game) =>
+      File.fromUri(root.uri.resolve('$game/started')).existsSync();
+  return (
+    root: root,
+    prepare: prepare,
+    events: events,
+    until: until,
+    started: started,
+  );
 }

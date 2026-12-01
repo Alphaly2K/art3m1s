@@ -31,6 +31,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   String? _project;
   RenpyFrame? _latestFrame;
   Completer<void>? _startup;
+  Timer? _startupTimer;
   bool _initialized = false;
   bool _closed = false;
   Future<bool>? _loading;
@@ -97,6 +98,8 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     if (_process == null || _sentSuspended) return;
     if (!_send({'type': 'suspend', 'suspended': true})) return;
     _sentSuspended = true;
+    _startupTimer?.cancel();
+    _startupTimer = null;
     final applied = _pauseApplied = Completer<void>();
     _playbackBarriers.add(applied.future);
     _pauseTimeout = Timer(
@@ -128,6 +131,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       }
       if (!_suspended && _send({'type': 'suspend', 'suspended': false})) {
         _sentSuspended = false;
+        _startFirstFrameTimeout();
       }
     } finally {
       _resumeQueued = false;
@@ -179,10 +183,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
         scriptPath: script.path,
       );
       if (startup == null) return false;
-      await startup.future.timeout(
-        _startupTimeout,
-        onTimeout: () => throw StateError('等待 Ren’Py 画面超时'),
-      );
+      await startup.future;
       final frame = _latestFrame;
       if (frame == null || _closed) return false;
       _width = frame.width;
@@ -237,8 +238,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
         (frame) {
           _latestFrame = frame;
           _framePending = false;
-          _startup?.complete();
-          _startup = null;
+          _finishStartup();
         },
         onPaused: _completePause,
         onTranslation: _translate,
@@ -272,6 +272,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       _clock.start();
       _requestFrame();
       _syncSuspension();
+      if (!_sentSuspended) _startFirstFrameTimeout();
       return startup;
     } finally {
       _playbackBarriers.remove(launching.future);
@@ -279,9 +280,28 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     }
   }
 
-  void _fail(Object error) {
-    _startup?.completeError(error);
+  void _startFirstFrameTimeout() {
+    if (_startup == null) return;
+    _startupTimer ??= Timer(_startupTimeout, () {
+      _finishStartup(StateError('等待 Ren’Py 画面超时'));
+    });
+  }
+
+  void _finishStartup([Object? error]) {
+    final startup = _startup;
+    if (startup == null) return;
     _startup = null;
+    _startupTimer?.cancel();
+    _startupTimer = null;
+    if (error != null) {
+      startup.completeError(error);
+    } else {
+      startup.complete();
+    }
+  }
+
+  void _fail(Object error) {
+    _finishStartup(error);
     if (!_exit.isCompleted) _exit.complete();
   }
 
@@ -310,8 +330,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     _activation?.complete();
     _activation = null;
     _latestFrame = null;
-    _startup?.complete();
-    _startup = null;
+    _finishStartup();
     final process = _process;
     if (process == null) {
       // A launch can still be allocating the bridge or returning a child.

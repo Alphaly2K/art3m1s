@@ -36,6 +36,8 @@ flutter test tool/integration_tests/renpy_session_test.dart
 
 在 macOS 或 Linux 上运行 `flutter test tool/integration_tests/renpy_exit_test.dart` 可验证暂停会话中的子进程异常退出，以及首帧前启动失败时普通模式和大屏幕模式的清理。该测试使用临时生成的 shell 程序，无需 SDK。
 
+在 macOS 或 Linux 上运行 `flutter test tool/integration_tests/renpy_handoff_test.dart` 可验证旧进程延迟确认时的快速切换、失焦和取消等待启动，以及首帧前暂停超过启动时限后重新聚焦仍可收到首帧。该测试使用临时生成的 shell 程序，无需 SDK。
+
 ## RFVP 播放器版本
 
 Flutter 优先使用 RFVP v2。旧动态库只提供 v1 时，播放器自动使用 v1。构建时传入
@@ -165,7 +167,5 @@ build/macos/Build/Products/Debug/art3m1s.app/Contents/MacOS/art3m1s
 运行时用 `ARTEMIS_SHADER_TEST_ARCHIVE` 指定可使用的 PFS 单卷归档，用 `ARTEMIS_SHADER_TEST_HLSL`
 和 `ARTEMIS_SHADER_TEST_GLSL` 指定归档内实现反色的两个项目资源键。探针复制归档到临时目录，
 使用合成场景检查两种效果同帧绘制的窗口纹理和脚本截图。此检查不进入默认测试范围。
-
-在 macOS 或 Linux 上运行 `flutter test tool/integration_tests/renpy_handoff_test.dart` 可验证旧进程延迟确认时的快速切换、失焦以及取消等待启动。该测试使用临时生成的 shell 程序，无需 SDK。
 
 用上述 SDK 和环境变量运行 `flutter test tool/integration_tests/renpy_translation_test.dart` 可核对译文、分支选择、文本标签与插值。该测试生成自己的游戏和对照文件，通过本机回环接口模拟在线供应商，并验证等待在线应答时仍能暂停和退出。
