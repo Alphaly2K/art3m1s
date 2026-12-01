@@ -18,10 +18,13 @@ class TextTranslationService {
     required this._cache,
   });
 
+  static final _cacheWrites = <String, Future<void>>{};
+
   final TranslationSettings settings;
   final File cacheFile;
   final Map<String, String> _patch;
   final Map<String, String> _cache;
+  final _cacheUpdates = <String, String>{};
   final HttpClient _client = HttpClient();
   final Queue<_TranslationJob> _queue = Queue();
   final Map<String, _TranslationJob> _jobs = {};
@@ -29,7 +32,7 @@ class TextTranslationService {
   Timer? _queuePumpTimer;
   Timer? _cacheWriteTimer;
   bool _disposed = false;
-  Future<void> _cacheWrite = Future<void>.value();
+  Future<void>? _disposing;
 
   bool get hostTranslationEnabled =>
       !_disposed && settings.mode != TranslationMode.off;
@@ -67,7 +70,9 @@ class TextTranslationService {
     required File cacheFile,
   }) async {
     final patch = await _loadPatch(patchPath);
-    final cache = await _loadCache(cacheFile);
+    final cachePath = cacheFile.absolute;
+    await _cacheWrites[cachePath.path];
+    final cache = await _loadCache(cachePath);
     Log.info(
       '[Translation] mode=${settings.mode.name} '
       'provider=${settings.provider.name} '
@@ -75,7 +80,7 @@ class TextTranslationService {
     );
     return TextTranslationService._(
       settings: settings,
-      cacheFile: cacheFile,
+      cacheFile: cachePath,
       patch: patch,
       cache: cache,
     );
@@ -110,7 +115,7 @@ class TextTranslationService {
         _client,
       ).translate(source, ruby: ruby);
       if (_disposed || translated == null || translated.isEmpty) return null;
-      _cache[_cacheKey(source, ruby: ruby)] = translated;
+      _storeTranslation(_cacheKey(source, ruby: ruby), translated);
       _scheduleCacheWrite();
       return translated;
     } catch (error, stackTrace) {
@@ -198,7 +203,7 @@ class TextTranslationService {
         for (var i = 0; i < jobs.length; i++) {
           final value = translated[i];
           if (value == null || value.isEmpty) continue;
-          _cache[jobs[i].key] = value;
+          _storeTranslation(jobs[i].key, value);
         }
         if (translated.any((value) => value != null)) {
           _scheduleCacheWrite();
@@ -240,6 +245,11 @@ class TextTranslationService {
     ].join('\u0000');
   }
 
+  void _storeTranslation(String key, String value) {
+    _cache[key] = value;
+    _cacheUpdates[key] = value;
+  }
+
   void _scheduleCacheWrite() {
     _cacheWriteTimer?.cancel();
     _cacheWriteTimer = Timer(const Duration(milliseconds: 500), () {
@@ -248,29 +258,44 @@ class TextTranslationService {
   }
 
   Future<void> _writeCache() {
-    _cacheWrite = _cacheWrite.then((_) async {
-      if (_disposed && _cache.isEmpty) return;
-      final temporary = File('${cacheFile.path}.tmp');
-      try {
-        await cacheFile.parent.create(recursive: true);
-        final message = TranslationCache()..entries.addAll(_cache);
-        await temporary.writeAsBytes(message.writeToBuffer(), flush: true);
-        await temporary.rename(cacheFile.path);
-      } catch (error) {
-        Log.warn('[Translation] 写入缓存失败: $error');
-      } finally {
-        try {
-          if (await temporary.exists()) await temporary.delete();
-        } on FileSystemException catch (error) {
-          Log.warn('[Translation] 清理临时缓存失败: $error');
-        }
-      }
-    });
-    return _cacheWrite;
+    if (_cacheUpdates.isEmpty) return Future<void>.value();
+    final path = cacheFile.path;
+    final previous = _cacheWrites[path] ?? Future<void>.value();
+    late final Future<void> write;
+    write = previous
+        .then((_) async {
+          if (_cacheUpdates.isEmpty) return;
+          final updates = Map<String, String>.of(_cacheUpdates);
+          final temporary = File('$path.tmp');
+          try {
+            await cacheFile.parent.create(recursive: true);
+            // Other services can have opened the same cache before our updates.
+            final existing = await _loadCache(cacheFile);
+            final message = TranslationCache()
+              ..entries.addAll({...existing, ...updates});
+            await temporary.writeAsBytes(message.writeToBuffer(), flush: true);
+            await temporary.rename(path);
+            _cacheUpdates.removeWhere((key, value) => updates[key] == value);
+          } catch (error) {
+            Log.warn('[Translation] 写入缓存失败: $error');
+          } finally {
+            try {
+              if (await temporary.exists()) await temporary.delete();
+            } on FileSystemException catch (error) {
+              Log.warn('[Translation] 清理临时缓存失败: $error');
+            }
+          }
+        })
+        .whenComplete(() {
+          if (identical(_cacheWrites[path], write)) _cacheWrites.remove(path);
+        });
+    _cacheWrites[path] = write;
+    return write;
   }
 
-  Future<void> dispose() async {
-    if (_disposed) return;
+  Future<void> dispose() => _disposing ??= _dispose();
+
+  Future<void> _dispose() async {
     _disposed = true;
     _cacheWriteTimer?.cancel();
     _queuePumpTimer?.cancel();

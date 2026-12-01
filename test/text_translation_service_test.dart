@@ -39,6 +39,51 @@ void main() {
     await service.dispose();
   });
 
+  test(
+    'overlapping translation services preserve both cache updates',
+    () async {
+      final directory = Directory.systemTemp.createTempSync(
+        'translation_cache_',
+      );
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final cache = File('${directory.path}/cache.pb');
+      final mock = await _MockApi.start({'output_text': 'Fixture translation'});
+      addTearDown(mock.close);
+      final firstSettings = TranslationSettings(
+        mode: TranslationMode.online,
+        endpoint: mock.endpoint,
+        targetLanguage: 'zh',
+      );
+      final secondSettings = TranslationSettings(
+        mode: TranslationMode.online,
+        endpoint: mock.endpoint,
+        targetLanguage: 'en',
+      );
+      Future<TextTranslationService> open(TranslationSettings settings) async {
+        final service = await TextTranslationService.create(
+          settings: settings,
+          patchPath: '',
+          cacheFile: cache,
+        );
+        addTearDown(service.dispose);
+        return service;
+      }
+
+      final first = await open(firstSettings);
+      final second = await open(secondSettings);
+      expect(await first.translate('first'), 'Fixture translation');
+      expect(await second.translate('second'), 'Fixture translation');
+      final saving = Future.wait([first.dispose(), second.dispose()]);
+      final reopened = await open(firstSettings);
+      await saving;
+
+      expect(reopened.hostReplacementTable, {'first': 'Fixture translation'});
+      expect((await open(secondSettings)).hostReplacementTable, {
+        'second': 'Fixture translation',
+      });
+    },
+  );
+
   group('translation provider protocols', () {
     test('OpenAI Responses carries auth and ruby context', () async {
       final mock = await _MockApi.start({
