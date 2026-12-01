@@ -35,6 +35,12 @@ while IFS= read -r command; do
             if [ -e "$3/drop-output" ]; then
                 exec 1>&-
                 printf '%s\n' output-closed >> "$3/events"
+            elif [ -e "$3/drop-input" ]; then
+                trap 'printf "%s\n" terminated >> "$3/events"; exit 0' TERM
+                exec 0<&-
+                printf '%s\n' input-closed >> "$3/events"
+                while [ -e "$3/drop-input" ]; do sleep 0.02; done
+                exit 0
             fi
             ;;
         *'"type":"quit"'*)
@@ -139,6 +145,34 @@ void main() {
         await outgoing.exited.timeout(const Duration(seconds: 3));
       } finally {
         if (hold.existsSync()) hold.deleteSync();
+      }
+    },
+    skip: !Platform.isMacOS && !Platform.isLinux,
+  );
+
+  test(
+    'A Ren’Py child that loses its command pipe is retired before handoff',
+    () async {
+      final (:root, :prepare, :events, :until, :started) = await _fixture();
+      final outgoing = await prepare('a');
+      final incoming = await prepare('b');
+      expect(await outgoing.loadProjectBytes(Uint8List(0)), isTrue);
+      final dropInput = File.fromUri(root.uri.resolve('a/drop-input'))
+        ..createSync();
+      Future<bool>? loading;
+      try {
+        outgoing.feedKey(13, true);
+        await until(() => events('a').contains('input-closed'));
+        await outgoing.setSessionState(EngineSessionState.suspended);
+        loading = incoming.loadProjectBytes(Uint8List(0));
+        await Future<void>.delayed(const Duration(milliseconds: 160));
+        expect(started('b'), isFalse);
+        await until(() => events('a').contains('terminated'));
+        await outgoing.exited.timeout(const Duration(seconds: 3));
+        expect(await loading.timeout(const Duration(seconds: 3)), isTrue);
+      } finally {
+        dropInput.deleteSync();
+        await loading;
       }
     },
     skip: !Platform.isMacOS && !Platform.isLinux,
