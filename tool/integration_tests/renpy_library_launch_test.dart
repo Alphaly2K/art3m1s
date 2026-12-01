@@ -1,0 +1,167 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:art3m1s/controllers/library_actions.dart';
+import 'package:art3m1s/models/game_engine.dart';
+import 'package:art3m1s/models/game_entry.dart';
+import 'package:art3m1s/providers/library_provider.dart';
+import 'package:art3m1s/screens/player_screen.dart';
+import 'package:art3m1s/services/storage_service.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+const _child = r'''#!/bin/sh
+touch "$3/started"
+while IFS= read -r command; do
+    case "$command" in
+        *'"type":"frame"'*) printf 'RNP1\001\000\000\000\001\000\000\000\377\000\000\377' ;;
+        *'"suspended":true'*) printf 'RNS1\000\000\000\000\000\000\000\000' ;;
+        *'"type":"quit"'*) touch "$3/stopped"; exit 0 ;;
+    esac
+done
+''';
+
+void main() {
+  final binding = LiveTestWidgetsFlutterBinding();
+  testWidgets(
+    'Rapid launches from the ordinary library start only one Ren’Py game',
+    (tester) async {
+      final root = Directory.systemTemp.createTempSync('art3m1s-renpy-launch-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final support = Directory.fromUri(root.uri.resolve('support/'))
+        ..createSync();
+      File.fromUri(
+        support.uri.resolve('.storage-layout-v2'),
+      ).writeAsStringSync('2');
+      const paths = MethodChannel('plugins.flutter.io/path_provider');
+      final messenger = binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(paths, (_) async => support.path);
+      addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
+
+      final sdk = root.uri.resolve('sdk/');
+      File.fromUri(sdk.resolve('renpy.py')).createSync(recursive: true);
+      for (final platform in [
+        'mac-universal',
+        'linux-x86_64',
+        'linux-aarch64',
+      ]) {
+        final python = File.fromUri(sdk.resolve('lib/py3-$platform/python'))
+          ..createSync(recursive: true)
+          ..writeAsStringSync(_child);
+        final chmod = await Process.run('chmod', ['u+x', python.path]);
+        expect(chmod.exitCode, 0, reason: '${chmod.stderr}');
+      }
+      // ignore: invalid_use_of_visible_for_testing_member
+      SharedPreferences.setMockInitialValues({
+        'renpy_sdk_path': Directory.fromUri(sdk).path,
+      });
+
+      GameEntry createProject(String name) {
+        final project = root.uri.resolve('$name/');
+        File.fromUri(
+          project.resolve('game/script.rpy'),
+        ).createSync(recursive: true);
+        return GameEntry(
+          name: name,
+          path: Directory.fromUri(project).path,
+          source: GameSource.directory,
+          engine: GameEngineKind.renpy,
+          addedAt: DateTime(2026),
+        );
+      }
+
+      final entries = [createProject('first'), createProject('second')];
+      final storage = _HeldStorage();
+      bool childMarked(GameEntry entry, String marker) =>
+          File.fromUri(Directory(entry.path).uri.resolve(marker)).existsSync();
+      Future<void> until(bool Function() check, String reason) async {
+        final clock = Stopwatch()..start();
+        while (!check() && clock.elapsed < const Duration(seconds: 3)) {
+          await tester.pump(const Duration(milliseconds: 30));
+        }
+        expect(check(), isTrue, reason: reason);
+      }
+
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [storageServiceProvider.overrideWithValue(storage)],
+          child: MaterialApp(
+            home: Consumer(
+              builder: (context, ref, _) => Scaffold(
+                body: Column(
+                  children: [
+                    for (final entry in entries)
+                      TextButton(
+                        onPressed: () =>
+                            LibraryActions(context, ref).launch(entry),
+                        child: Text('Play ${entry.name}'),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      try {
+        await tester.tap(find.text('Play first'));
+        await storage.requested.future.timeout(const Duration(seconds: 3));
+        await tester.tap(find.text('Play second'));
+        storage.release.complete();
+        await until(
+          () => childMarked(entries.first, 'started'),
+          'first Ren’Py child started',
+        );
+        await tester.pump(const Duration(milliseconds: 400));
+
+        final players = find.byType(PlayerScreen, skipOffstage: false);
+        expect(players, findsOneWidget);
+        expect(childMarked(entries.last, 'started'), isFalse);
+
+        tester.state<NavigatorState>(find.byType(Navigator)).pop();
+        await until(
+          () =>
+              players.evaluate().isEmpty &&
+              childMarked(entries.first, 'stopped'),
+          'first Ren’Py player and child closed',
+        );
+        await tester.tap(find.text('Play second'));
+        await until(
+          () => childMarked(entries.last, 'started'),
+          'second Ren’Py child started after returning to the library',
+        );
+        expect(players, findsOneWidget);
+      } finally {
+        if (!storage.release.isCompleted) storage.release.complete();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await until(
+          () => entries.every(
+            (entry) =>
+                !childMarked(entry, 'started') || childMarked(entry, 'stopped'),
+          ),
+          'started Ren’Py children received quit',
+        );
+      }
+    },
+    skip: !Platform.isMacOS && !Platform.isLinux,
+  );
+}
+
+final class _HeldStorage extends Fake implements StorageService {
+  final requested = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  List<GameEntry> getLibrary() => [];
+
+  @override
+  Future<void> updateLastPlayed(String path, {GameEngineKind? engine}) async {
+    if (!requested.isCompleted) requested.complete();
+    await release.future;
+  }
+}

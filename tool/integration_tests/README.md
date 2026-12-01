@@ -38,6 +38,8 @@ flutter test tool/integration_tests/renpy_session_test.dart
 
 在 macOS 或 Linux 上运行 `flutter test tool/integration_tests/renpy_handoff_test.dart` 可验证旧进程延迟确认时的快速切换、失焦和取消等待启动，以及首帧前暂停超过启动时限后重新聚焦仍可收到首帧。该测试使用临时生成的 shell 程序，无需 SDK。
 
+在 macOS 或 Linux 上运行 `flutter test tool/integration_tests/renpy_library_launch_test.dart`，验证普通资料库的重叠启动请求只创建一个播放器，退出后能启动另一个游戏。测试使用合成游戏目录和临时子进程。
+
 ## RFVP 播放器版本
 
 Flutter 优先使用 RFVP v2。旧动态库只提供 v1 时，播放器自动使用 v1。构建时传入

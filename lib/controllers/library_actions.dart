@@ -36,6 +36,9 @@ class LibraryActions {
 
   const LibraryActions(this.context, this.ref);
 
+  // Library widgets can rebuild while launch is waiting on SDK or storage work.
+  static final _playerLaunches = <NavigatorState>{};
+
   // ── 添加入口 ──────────────────────────────────────────────
 
   /// 统一的导入流程:选择目录 → 探测 → 原地入库,全平台一致、不复制。
@@ -595,6 +598,21 @@ class LibraryActions {
   }
 
   Future<void> _launch(GameEntry entry) async {
+    if (!context.mounted) return;
+    if (Ps5GameSessionScope.maybeOf(context) != null) {
+      await _prepareAndLaunch(entry);
+      return;
+    }
+    final navigator = Navigator.of(context, rootNavigator: true);
+    if (!_playerLaunches.add(navigator)) return;
+    try {
+      await _prepareAndLaunch(entry);
+    } finally {
+      _playerLaunches.remove(navigator);
+    }
+  }
+
+  Future<void> _prepareAndLaunch(GameEntry entry) async {
     final ps5BigScreen = usesPs5Chrome(context);
     // Manifest 是每个游戏的权威配置源；每次创建宿主前重新读取，外部编辑
     // 或跨启动修改都能立即生效，不再依赖 GameEntry 的旧缓存。
@@ -627,33 +645,33 @@ class LibraryActions {
       sessionHost.activate(configured);
       return;
     }
-    Navigator.of(context, rootNavigator: true).push(
-      PlayerPageRoute<void>(
-        builder: (_) => wrapPlayerRoute(
-          PlayerScreen(
-            gameId: configured.id,
-            projectPath: configured.path,
-            source: configured.source,
-            engine: configured.engine,
-            translationEnabled: configured.translationEnabled,
-            translationPatchPath: configured.translationPatchPath,
-            environmentPatchEnabled: configured.environmentPatchEnabled,
-            ps5BigScreen: ps5BigScreen,
-            addedAt: configured.addedAt,
-            lastPlayedAt: configured.lastPlayedAt,
-            screenshotPath: configured.screenshotPath,
-            inputGate: configured.inputGate,
-            fontOverridePath: configured.fontOverridePath,
-            fontOverrideFilePath: configured.fontOverrideFilePath,
-            reportedOs: configured.reportedOs,
-            runtimePlatform: configured.runtimePlatform,
-            krkrEntryXp3: configured.krkrEntryXp3,
-            katzeScriptEncoding: configured.katzeScriptEncoding,
-            manifestPath: configured.manifestPath,
-          ),
+    final route = PlayerPageRoute<void>(
+      builder: (_) => wrapPlayerRoute(
+        PlayerScreen(
+          gameId: configured.id,
+          projectPath: configured.path,
+          source: configured.source,
+          engine: configured.engine,
+          translationEnabled: configured.translationEnabled,
+          translationPatchPath: configured.translationPatchPath,
+          environmentPatchEnabled: configured.environmentPatchEnabled,
+          ps5BigScreen: ps5BigScreen,
+          addedAt: configured.addedAt,
+          lastPlayedAt: configured.lastPlayedAt,
+          screenshotPath: configured.screenshotPath,
+          inputGate: configured.inputGate,
+          fontOverridePath: configured.fontOverridePath,
+          fontOverrideFilePath: configured.fontOverrideFilePath,
+          reportedOs: configured.reportedOs,
+          runtimePlatform: configured.runtimePlatform,
+          krkrEntryXp3: configured.krkrEntryXp3,
+          katzeScriptEncoding: configured.katzeScriptEncoding,
+          manifestPath: configured.manifestPath,
         ),
       ),
     );
+    unawaited(Navigator.of(context, rootNavigator: true).push(route));
+    await route.completed;
   }
 
   Future<bool> _prepareRenpy(GameEntry entry) async {
