@@ -19,6 +19,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   static const sdkPreferenceKey = 'renpy_sdk_path';
   static const _bridgeAsset = 'assets/renpy/art3m1s_bridge.py';
   final Stopwatch _clock = Stopwatch();
+  final _exit = Completer<void>();
   Process? _process;
   Directory? _temporary;
   Future<void>? _temporaryCleanup;
@@ -27,7 +28,6 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   Completer<void>? _startup;
   bool _initialized = false;
   bool _closed = false;
-  bool _exited = false;
   Future<bool>? _loading;
   Future<void>? _closing;
   bool _framePending = false;
@@ -141,7 +141,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
         _startup = null;
       });
       process.stdout.listen((chunk) {
-        if (_closed || _exited) return;
+        if (_closed || _exit.isCompleted) return;
         try {
           frames.add(chunk);
         } on FormatException catch (error) {
@@ -188,9 +188,9 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   }
 
   void _fail(Object error) {
-    _exited = true;
     _startup?.completeError(error);
     _startup = null;
+    if (!_exit.isCompleted) _exit.complete();
   }
 
   Future<void> _removeTemporary() => _temporaryCleanup ??= _deleteBridge();
@@ -247,7 +247,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
 
   bool _send(Map<String, Object> message) {
     final process = _process;
-    if (process == null || _closed || _exited) return false;
+    if (process == null || _closed || _exit.isCompleted) return false;
     try {
       process.stdin.writeln(jsonEncode(message));
       return true;
@@ -266,8 +266,10 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     _nextFrameAtMs = now + 33;
   }
 
+  Future<void> get exited => _exit.future;
+
   @override
-  bool isExitRequested() => _exited;
+  bool isExitRequested() => _exit.isCompleted;
 
   @override
   Uint8List? advanceAndRender(int deltaMs) {

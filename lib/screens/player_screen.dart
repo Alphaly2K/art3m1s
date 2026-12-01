@@ -559,6 +559,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       return;
     }
 
+    if (_bridge case final RenpyEngineRuntime runtime) {
+      unawaited(
+        runtime.exited.then((_) {
+          if (mounted) _closePlayer();
+        }),
+      );
+    }
+
     // 从引擎适配层获取实际舞台尺寸（native 端解析 INI 后的准确值）。
     _stageW = _bridge.stageWidth;
     _stageH = _bridge.stageHeight;
