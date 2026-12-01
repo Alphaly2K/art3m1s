@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../models/game_engine.dart';
 import '../../../models/input_gate.dart';
 import '../../../services/logger.dart';
+import '../../../services/text_translation_service.dart';
 import '../../engine_runtime.dart';
 import 'renpy_frame_stream.dart';
 import 'renpy_launcher.dart';
@@ -48,6 +49,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   double _x = 0;
   double _y = 0;
   InputGatePolicy _inputGate = InputGatePolicy.full;
+  TextTranslationService? _translation;
 
   @override
   bool get isInitialized => _initialized;
@@ -220,6 +222,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
         project,
         sdkPath: sdkPath,
         bridgePath: scriptPath,
+        translationEnabled: _translation?.hostTranslationEnabled ?? false,
       );
       if (_closed) {
         process.kill();
@@ -230,12 +233,16 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       process.stdin.done.ignore();
       final startup = _startup = Completer<void>();
       startup.future.ignore();
-      final frames = RenpyFrameStream((frame) {
-        _latestFrame = frame;
-        _framePending = false;
-        _startup?.complete();
-        _startup = null;
-      }, onPaused: _completePause);
+      final frames = RenpyFrameStream(
+        (frame) {
+          _latestFrame = frame;
+          _framePending = false;
+          _startup?.complete();
+          _startup = null;
+        },
+        onPaused: _completePause,
+        onTranslation: _translate,
+      );
       process.stdout.listen((chunk) {
         if (_closed || _exit.isCompleted) return;
         try {
@@ -298,6 +305,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   Future<void> _stopProcess() async {
     _send(const {'type': 'quit'});
     _closed = true;
+    configureTranslation(null);
     _stopping.complete();
     _activation?.complete();
     _activation = null;
@@ -369,6 +377,36 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     _width = frame.width;
     _height = frame.height;
     return frame.pixels;
+  }
+
+  @override
+  void configureTranslation(TextTranslationService? service) {
+    final previous = _translation;
+    if (identical(service, previous)) return;
+    _translation = service;
+    if (previous != null) unawaited(previous.dispose());
+  }
+
+  void _translate(int id, String source) {
+    final service = _translation;
+    void reply(String? text) {
+      _send({
+        'type': 'translation',
+        'id': id,
+        if (text != null && text.length <= 65536) 'text': text,
+      });
+    }
+
+    if (service == null || !service.hostTranslationEnabled || _suspended) {
+      reply(null);
+      return;
+    }
+    service.enqueue(
+      source,
+      onComplete: (text) {
+        if (identical(_translation, service)) reply(text);
+      },
+    );
   }
 
   @override

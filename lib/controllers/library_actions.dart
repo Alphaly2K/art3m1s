@@ -683,7 +683,9 @@ class LibraryActions {
           final external = await showAdaptiveConfirm(
             context,
             title: 'Ren’Py 游戏',
-            message: '使用游戏自带的运行时在独立窗口打开。',
+            message: entry.translationEnabled
+                ? '独立窗口运行时无法使用启动器翻译。'
+                : '使用游戏自带的运行时在独立窗口打开。',
             confirmLabel: '在独立窗口打开',
           );
           if (external && context.mounted) {

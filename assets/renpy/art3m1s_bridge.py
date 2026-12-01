@@ -1,19 +1,23 @@
 """Run a Ren'Py game under the SDK Python: bridge.py SDK_PATH GAME_DIR."""
 
 import ctypes
+import functools
 import importlib.util
 import io
 import json
 import math
 import os
 import pathlib
+import re
 import struct
 import sys
 import threading
+import time
 from collections import deque
 
 
 HEADER = struct.Struct('<4sII')
+TEXT_TOKENS = re.compile(r'\{\{|\[\[|\{[^{}]*\}|\[[^\[\]]*\]|[\[{]')
 
 
 def hide_window_function(pygame):
@@ -94,7 +98,7 @@ class GameClock:
 
 
 class Bridge:
-    def __init__(self, renpy, pygame, output):
+    def __init__(self, renpy, pygame, output, translate=False):
         self.renpy = renpy
         self.pygame = pygame
         self.output = output
@@ -111,6 +115,12 @@ class Bridge:
         self.commands_lock = threading.Lock()
         self.wake_event = None
         self.ready = threading.Event()
+        self.translate = translate
+        self.translation_condition = threading.Condition()
+        self.translation_id = 0
+        self.translation_pending = set()
+        self.translation_replies = {}
+        self.translation_interrupted = False
 
     def install(self):
         renpy = self.renpy
@@ -201,7 +211,90 @@ class Bridge:
             if value is not None:
                 pygame.event.set_blocked(value)
 
+        if self.translate:
+            self.install_translation()
+
         threading.Thread(target=self.read_input, daemon=True, name='art3m1s-input').start()
+
+    def install_translation(self):
+        renpy = self.renpy
+        character = renpy.character.ADVCharacter
+        original_prefix_suffix = character.prefix_suffix
+        original_menu = renpy.exports.display_menu
+
+        def prefix_suffix(speaker, thing, prefix, text, suffix):
+            # Translate before interpolation and parsing the dialogue's control tags.
+            if thing == 'what' and not renpy.warp.warping:
+                text = self.translate_texts([text])[0]
+            return original_prefix_suffix(speaker, thing, prefix, text, suffix)
+
+        @functools.wraps(original_menu)
+        def display_menu(items, *args, **kwargs):
+            if kwargs.get('predict_only'):
+                return original_menu(items, *args, **kwargs)
+            items = list(items)
+            labels = self.translate_texts(label for label, _ in items)
+            translated = [(label, item[1]) for label, item in zip(labels, items)]
+            return original_menu(translated, *args, **kwargs)
+
+        character.prefix_suffix = prefix_suffix
+        setattr(sys.modules[original_menu.__module__], original_menu.__name__, display_menu)
+        renpy.exports.display_menu = display_menu
+        renpy.display_menu = display_menu
+        if renpy.store.menu is original_menu:
+            renpy.store.menu = display_menu
+        if renpy.defaultstore.menu is original_menu:
+            renpy.defaultstore.menu = display_menu
+
+    def translate_texts(self, texts):
+        originals = list(texts)
+        ids = {}
+        requests = []
+        with self.translation_condition:
+            if self.translation_interrupted:
+                return originals
+            for text in dict.fromkeys(text for text in originals if isinstance(text, str)):
+                if not TEXT_TOKENS.sub('', text).strip():
+                    continue
+                payload = text.encode('utf-8', errors='replace')
+                if len(payload) > 65536:
+                    continue
+                self.translation_id = self.translation_id % 0xffffffff + 1
+                ident = self.translation_id
+                ids[text] = ident
+                self.translation_pending.add(ident)
+                requests.append((ident, payload))
+
+        try:
+            for ident, payload in requests:
+                self.output.write(HEADER.pack(b'RNT1', ident, len(payload)))
+                self.output.write(payload)
+            self.output.flush()
+        except BrokenPipeError:
+            self.renpy.exports.quit()
+
+        # The bridge can wait for the Host without holding up pause or quit.
+        deadline = time.monotonic() + 4.0
+        with self.translation_condition:
+            while self.translation_pending.difference(self.translation_replies):
+                remaining = deadline - time.monotonic()
+                if self.translation_interrupted or remaining <= 0:
+                    break
+                self.translation_condition.wait(remaining)
+            replies = self.translation_replies
+            self.translation_replies = {}
+            self.translation_pending.clear()
+
+        def replace(text):
+            if not isinstance(text, str):
+                return text
+            result = replies.get(ids.get(text))
+            # Keep interpolation and text commands valid when replacing a line.
+            if result and TEXT_TOKENS.findall(result) == TEXT_TOKENS.findall(text):
+                return result
+            return text
+
+        return [replace(text) for text in originals]
 
     def capture(self, interface):
         if (not self.frame_requested or interface.surftree is None
@@ -224,14 +317,22 @@ class Bridge:
             for line in stream:
                 try:
                     command = json.loads(line)
-                    if isinstance(command, dict):
-                        self.ready.wait()
-                        self.queue_command(command)
-                        if command.get('type') == 'quit':
-                            return
+                    if not isinstance(command, dict):
+                        continue
+                    kind = command.get('type')
+                    if kind == 'translation':
+                        ident = command.get('id')
+                        text = command.get('text')
+                        with self.translation_condition:
+                            if isinstance(ident, int) and ident in self.translation_pending:
+                                self.translation_replies[ident] = text if isinstance(text, str) else None
+                                self.translation_condition.notify()
+                        continue
+                    self.queue_command(command)
+                    if kind == 'quit':
+                        return
                 except (ValueError, TypeError, OverflowError):
                     continue
-        self.ready.wait()
         self.queue_command({'type': 'quit'})
 
     def queue_command(self, command):
@@ -239,7 +340,12 @@ class Bridge:
         with self.commands_lock:
             wake = not self.commands
             self.commands.append(command)
-        if wake:
+        kind = command.get('type')
+        if kind == 'quit' or kind == 'suspend':
+            with self.translation_condition:
+                self.translation_interrupted = kind == 'quit' or command.get('suspended') is True
+                self.translation_condition.notify()
+        if wake and self.ready.is_set():
             self.pygame.event.post(self.pygame.event.Event(self.wake_event))
 
     def queue_event(self, event_type, **fields):
@@ -379,9 +485,10 @@ class Bridge:
 
 
 def main():
-    if len(sys.argv) != 3:
-        raise SystemExit('usage: art3m1s_bridge.py SDK_PATH GAME_DIR')
-    sdk_path, game = (pathlib.Path(value).resolve() for value in sys.argv[1:])
+    if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] != '--translate'):
+        raise SystemExit('usage: art3m1s_bridge.py SDK_PATH GAME_DIR [--translate]')
+    translate = len(sys.argv) == 4
+    sdk_path, game = (pathlib.Path(value).resolve() for value in sys.argv[1:3])
     launcher = sdk_path / 'renpy.py' if sdk_path.is_dir() else sdk_path
     sdk = launcher.parent
     # Preserve a separate binary stream before Ren'Py or its native libraries log.
@@ -405,7 +512,7 @@ def main():
         original_import_all()
         import pygame
 
-        Bridge(renpy, pygame, output).install()
+        Bridge(renpy, pygame, output, translate).install()
 
     renpy.import_all = import_all
     spec = importlib.util.spec_from_file_location('_art3m1s_renpy_launcher', launcher)

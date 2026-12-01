@@ -167,3 +167,5 @@ build/macos/Build/Products/Debug/art3m1s.app/Contents/MacOS/art3m1s
 使用合成场景检查两种效果同帧绘制的窗口纹理和脚本截图。此检查不进入默认测试范围。
 
 在 macOS 或 Linux 上运行 `flutter test tool/integration_tests/renpy_handoff_test.dart` 可验证旧进程延迟确认时的快速切换、失焦以及取消等待启动。该测试使用临时生成的 shell 程序，无需 SDK。
+
+用上述 SDK 和环境变量运行 `flutter test tool/integration_tests/renpy_translation_test.dart` 可核对译文、分支选择、文本标签与插值。该测试生成自己的游戏和对照文件，通过本机回环接口模拟在线供应商，并验证等待在线应答时仍能暂停和退出。

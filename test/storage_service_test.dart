@@ -59,14 +59,19 @@ void main() {
         addedAt: DateTime(2026),
       ),
     );
-    await library.update(app.path, displayName: 'Renamed Story');
+    await library.update(
+      app.path,
+      displayName: 'Renamed Story',
+      translationEnabled: true,
+      translationPatchPath: 'translation.json',
+    );
     expect(app.listSync(), isEmpty);
     final saved = StorageService.instance.getLibrary().singleWhere(
       (entry) => entry.id == 'renpy-entry',
     );
-    expect(
-      (await GameManifest.loadEntrySettings(saved)).displayNameOrName,
-      'Renamed Story',
-    );
+    final settings = await GameManifest.loadEntrySettings(saved);
+    expect(settings.displayNameOrName, 'Renamed Story');
+    expect(settings.translationEnabled, isTrue);
+    expect(settings.translationPatchPath, 'translation.json');
   });
 }

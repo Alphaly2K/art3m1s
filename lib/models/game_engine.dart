@@ -77,6 +77,8 @@ enum GameEngineKind {
       GameSettingField.translationPatchPath,
     },
     GameEngineKind.renpy => const {
+      GameSettingField.translationEnabled,
+      GameSettingField.translationPatchPath,
       GameSettingField.displayName,
       GameSettingField.cover,
       GameSettingField.vndbId,

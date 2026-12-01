@@ -1,13 +1,19 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:art3m1s/engine/backends/renpy/renpy_frame_stream.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('Ren’Py reads frames split across headers and pixel bytes', () {
+  test('Ren’Py reads split and interleaved bridge messages', () {
     final frames = <RenpyFrame>[];
     var pauses = 0;
-    final stream = RenpyFrameStream(frames.add, onPaused: () => pauses++);
+    final requests = <(int, String)>[];
+    final stream = RenpyFrameStream(
+      frames.add,
+      onPaused: () => pauses++,
+      onTranslation: (id, source) => requests.add((id, source)),
+    );
     final packet = [82, 78, 80, 49, 1, 0, 0, 0, 1, 0, 0, 0, 12, 34, 56, 255];
     final ack = [82, 78, 83, 49, 0, 0, 0, 0, 0, 0, 0, 0];
     stream.add(packet.sublist(0, 3));
@@ -15,7 +21,12 @@ void main() {
     expect(frames, isEmpty);
     stream.add([...packet.sublist(14), ...ack.sublist(0, 6)]);
     expect(pauses, 0);
-    stream.add([...ack.sublist(6), ...packet]);
+    final source = utf8.encode('翻訳');
+    final request = [82, 78, 84, 49, 42, 0, 0, 0, source.length, 0, 0, 0];
+    stream.add([...ack.sublist(6), ...request, source.first]);
+    expect(requests, isEmpty);
+    stream.add([...source.skip(1), ...packet]);
+    expect(requests, [(42, '翻訳')]);
     expect(pauses, 1);
     expect(frames.length, 2);
     expect(frames.first.width, 1);

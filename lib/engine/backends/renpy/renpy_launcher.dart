@@ -56,12 +56,14 @@ final class RenpyLauncher {
     String path, {
     required String? sdkPath,
     required String bridgePath,
+    bool translationEnabled = false,
   }) async {
     final command = await embeddedCommand(path, sdkPath);
     return Process.start(command.executable, [
       bridgePath,
       command.sdk,
       command.project,
+      if (translationEnabled) '--translate',
     ], workingDirectory: command.sdk);
   }
 
