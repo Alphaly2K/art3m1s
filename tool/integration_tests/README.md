@@ -17,6 +17,8 @@ SwiftUI 目录服务的合成输入验证可在安装 Xcode 命令行工具的 m
 
 在 macOS 上把 `ART3M1S_RNSCRIPTER_LIBRARY` 指向原生播放组件，运行 `flutter test tool/integration_tests/rnscripter_pointer_boundary_test.dart`。测试使用合成脚本验证画面留白和窗口外的鼠标移动会清除边缘按钮的高亮，以及点击留白会返回空白命中。
 
+沿用同一播放组件运行 `flutter test tool/integration_tests/rnscripter_translation_test.dart`。测试使用合成脚本和对照文件，核对常驻游戏在冻结期间接收翻译设置，以及恢复和关闭翻译时的选项画面。
+
 ## Ren’Py 会话
 
 在可用的桌面图形和声音设备上运行。使用与本机平台和架构匹配的官方 Ren’Py 8 SDK，将 `RENPY_TEST_SDK` 指向包含 `renpy.py` 和 SDK 运行时的目录。测试会生成两个游戏和各自的音轨，验证切换会话、打开菜单和应用退到后台时的暂停与恢复。恢复会话时，音轨应从暂停的位置继续播放。测试也检查按住鼠标或键盘切换会话及失焦后，游戏能够接收新的输入，旧按压的松开事件和 Ctrl 跳读状态不会带入恢复后的会话。快速反向切换与窗口失焦交错时，回到前台后只有最后选中的会话继续播放并接收输入。

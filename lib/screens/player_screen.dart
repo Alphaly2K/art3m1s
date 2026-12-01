@@ -549,7 +549,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       final cache = File(
         '${translations.path}${Platform.pathSeparator}$gameId.pb',
       );
-      final canRefresh = _bridge is RenpyEngineRuntime;
+      final canRefresh =
+          _bridge is RenpyEngineRuntime || _bridge is RnscripterEngineRuntime;
       var revision = 0;
       Future<void> configureTranslation(TranslationSettings settings) async {
         final current = ++revision;
@@ -576,9 +577,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       if (canRefresh) {
         ref.listenManual(provider, (_, settings) {
           if (_closing) return;
-          configuring = configureTranslation(
-            settings,
-          ).catchError((Object error) => Log.warn('[Ren’Py] 更新翻译设置失败: $error'));
+          configuring = configureTranslation(settings).catchError(
+            (Object error) =>
+                Log.warn('[${_bridge.kind.label}] 更新翻译设置失败: $error'),
+          );
         });
       }
       while (true) {
@@ -1521,9 +1523,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   Future<void> _syncEngineFullscreen() async {
     if (!_reportsEngineFullscreen || !_isDesktopPlatform) return;
-    final fullscreen = await windowManager.isFullScreen();
-    if (mounted && !_closing) {
-      _bridge.setWindowStateBits(fullscreen: fullscreen);
+    try {
+      final fullscreen = await windowManager.isFullScreen();
+      if (mounted && !_closing) {
+        _bridge.setWindowStateBits(fullscreen: fullscreen);
+      }
+    } catch (error) {
+      Log.warn('[Player] Could not read fullscreen state: $error');
     }
   }
 
