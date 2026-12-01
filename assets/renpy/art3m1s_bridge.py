@@ -30,7 +30,7 @@ def hide_window_function(pygame):
         except (AttributeError, OSError):
             continue
         hide.argtypes = [ctypes.c_void_p]
-        hide.restype = ctypes.c_bool if pygame.__name__ == 'renpy.pygame' else None
+        hide.restype = ctypes.c_bool if pygame.get_sdl_version()[0] >= 3 else None
         return hide
     raise RuntimeError('The Ren’Py SDK does not expose SDL_HideWindow.')
 
@@ -49,9 +49,18 @@ def rgba_pixels(surface, pygame):
         rgba_masks = (0xFF000000, 0xFF0000, 0xFF00, 0xFF)
     if surface.get_masks() != rgba_masks:
         raise RuntimeError('The Ren’Py renderer did not return an RGBA screenshot.')
-    pixels = memoryview(surface.get_buffer()).cast('B')
     stride = surface.get_pitch()
     line = width * 4
+    if stride < line:
+        raise RuntimeError('The Ren’Py renderer returned an invalid screenshot pitch.')
+    if pygame.get_sdl_version()[0] == 2:
+        # Ren’Py's SDL2 Surface exposes the pixel address instead of a buffer.
+        address = surface._pixels_address
+        if not address:
+            raise RuntimeError('The Ren’Py renderer returned an empty screenshot.')
+        pixels = memoryview(ctypes.string_at(address, stride * height))
+    else:
+        pixels = memoryview(surface.get_buffer()).cast('B')
     if stride == line:
         return width, height, pixels.tobytes()
     return width, height, b''.join(pixels[y * stride:y * stride + line] for y in range(height))

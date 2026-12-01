@@ -15,7 +15,7 @@ SwiftUI 目录服务的合成输入验证可在安装 Xcode 命令行工具的 m
 
 ## Ren’Py 会话
 
-在 macOS 桌面运行，使用官方 Ren’Py 8.6.2 SDK。测试创建两个合成游戏，验证画面、键盘、菜单与后台暂停、会话切换和退出。将 `RENPY_TEST_SDK` 指向解压后的 SDK 根目录。以下环境变量跳过测试游戏的标题菜单，并把生成文件留在临时目录。
+在 macOS 桌面运行，使用官方 Ren’Py 8.5.3 或 8.6.2 SDK。测试创建两个合成游戏，验证画面、键盘、菜单与后台暂停、会话切换和退出。将 `RENPY_TEST_SDK` 指向解压后的 SDK 根目录。以下环境变量跳过测试游戏的标题菜单，并把生成文件留在临时目录。
 
 ```sh
 RENPY_TEST_SDK=/absolute/path/to/renpy-sdk RENPY_SKIP_MAIN_MENU=1 \
