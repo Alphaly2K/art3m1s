@@ -194,7 +194,12 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
     if (_runtime == nullptr) return;
     _syncTranslationCache();
     if (_translation?.hostOnlineEnabled != true) return;
-    if (_api!.setOnlineTranslation(_runtime, true) != 0) {
+    final setOnlineTranslation = _api!.setOnlineTranslation;
+    if (setOnlineTranslation == null) {
+      Log.warn('[RNScripter] 此版本的播放组件仅支持翻译补丁和缓存');
+      return;
+    }
+    if (setOnlineTranslation(_runtime, true) != 0) {
       Log.warn('[RNScripter] 无法启用在线翻译');
       return;
     }
@@ -202,7 +207,7 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
   }
 
   void _stopNativeTranslationRequests() {
-    _api!.setOnlineTranslation(_runtime, false);
+    _api!.setOnlineTranslation!(_runtime, false);
     _freeTranslationBuffer();
   }
 
@@ -232,7 +237,7 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
     if (service == null || _translationRequest == nullptr) return;
     final generation = _translationGeneration;
     for (var i = 0; i < _maxTranslationRequestsPerTick; i++) {
-      final length = _api!.takeTranslationRequest(
+      final length = _api!.takeTranslationRequest!(
         _runtime,
         _translationRequest,
         _maxTranslationRequestBytes,
@@ -378,16 +383,6 @@ class _RnscripterApi {
             Int32 Function(Pointer<Void>, Pointer<Utf8>),
             int Function(Pointer<Void>, Pointer<Utf8>)
           >('arns_set_translation'),
-      setOnlineTranslation = library
-          .lookupFunction<
-            Int32 Function(Pointer<Void>, Bool),
-            int Function(Pointer<Void>, bool)
-          >('arns_set_online_translation'),
-      takeTranslationRequest = library
-          .lookupFunction<
-            IntPtr Function(Pointer<Void>, Pointer<Uint8>, Size),
-            int Function(Pointer<Void>, Pointer<Uint8>, int)
-          >('arns_take_translation_request'),
       setSaveDirectory = library
           .lookupFunction<
             Int32 Function(Pointer<Void>, Pointer<Utf8>),
@@ -397,7 +392,25 @@ class _RnscripterApi {
           .lookupFunction<
             Void Function(Pointer<Void>, Bool),
             void Function(Pointer<Void>, bool)
-          >('arns_set_paused');
+          >('arns_set_paused') {
+    const enable = 'arns_set_online_translation';
+    const request = 'arns_take_translation_request';
+    if (library.providesSymbol(enable) && library.providesSymbol(request)) {
+      setOnlineTranslation = library
+          .lookupFunction<
+            Int32 Function(Pointer<Void>, Bool),
+            int Function(Pointer<Void>, bool)
+          >(enable);
+      takeTranslationRequest = library
+          .lookupFunction<
+            IntPtr Function(Pointer<Void>, Pointer<Uint8>, Size),
+            int Function(Pointer<Void>, Pointer<Uint8>, int)
+          >(request);
+    } else {
+      setOnlineTranslation = null;
+      takeTranslationRequest = null;
+    }
+  }
 
   final Pointer<Void> Function(Pointer<Utf8>) open;
   final void Function(Pointer<Void>) close;
@@ -407,8 +420,9 @@ class _RnscripterApi {
   final void Function(Pointer<Void>, int) key;
   final int Function(Pointer<Void>, Pointer<Uint8>, int) readRgba;
   final int Function(Pointer<Void>, Pointer<Utf8>) setTranslation;
-  final int Function(Pointer<Void>, bool) setOnlineTranslation;
-  final int Function(Pointer<Void>, Pointer<Uint8>, int) takeTranslationRequest;
+  late final int Function(Pointer<Void>, bool)? setOnlineTranslation;
+  late final int Function(Pointer<Void>, Pointer<Uint8>, int)?
+  takeTranslationRequest;
   final int Function(Pointer<Void>, Pointer<Utf8>) setSaveDirectory;
   final void Function(Pointer<Void>, bool) setPaused;
 }
