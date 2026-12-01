@@ -23,6 +23,7 @@ class EngineArchive {
       GameEngineKind.siglus ||
       GameEngineKind.sena ||
       GameEngineKind.renpy ||
+      GameEngineKind.rnscripter ||
       GameEngineKind.katze => Future<List<String>>.value(const <String>[]),
     };
   }
@@ -42,6 +43,7 @@ class EngineArchive {
       GameEngineKind.siglus ||
       GameEngineKind.sena ||
       GameEngineKind.renpy ||
+      GameEngineKind.rnscripter ||
       GameEngineKind.katze => Future<Uint8List?>.value(),
     };
   }

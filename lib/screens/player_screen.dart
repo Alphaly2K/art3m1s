@@ -23,6 +23,7 @@ import '../engine/backends/artemis/artemis_v2_engine_runtime.dart';
 import '../engine/backends/katze/katze_engine_runtime.dart';
 import '../engine/backends/rfvp/rfvp_engine_runtime.dart';
 import '../engine/backends/renpy/renpy_engine_runtime.dart';
+import '../engine/backends/rnscripter/rnscripter_engine_runtime.dart';
 import '../engine/backends/sena/sena_engine_runtime.dart';
 import '../engine/backends/siglus/siglus_engine_runtime.dart';
 import '../engine/engine_runtime.dart';
@@ -585,6 +586,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     // 移动端和 macOS native/ANGLE 把 core 的最终输出提交给 Flutter 外部纹理。
     // macOS CGL 保留原 RGBA 回读路径，旧 core/旧宿主也会自动回退。
     if (widget.engine != GameEngineKind.renpy &&
+        widget.engine != GameEngineKind.rnscripter &&
         (_bridge is AsyncTextureRuntime ||
             Platform.isAndroid ||
             Platform.isIOS ||
@@ -855,6 +857,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         _renpyHeldKeys.clear();
         _releasePointerButtons(suspending: true);
       }
+    }
+    if (_bridge case final RnscripterEngineRuntime runtime) {
+      runtime.setHostSuspended(!canRun);
     }
     if (canRun && _gameLoopStarted) {
       if (_gameTicker.isActive) return;
@@ -2036,7 +2041,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
     final vk =
         _virtualKey(event.logicalKey) ??
-        (widget.engine == GameEngineKind.renpy
+        (widget.engine == GameEngineKind.renpy ||
+                widget.engine == GameEngineKind.rnscripter
             ? switch (ps5InputAction(event.logicalKey)) {
                 Ps5InputAction.accept => 13,
                 Ps5InputAction.back => 27,

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../engine/backends/renpy/renpy_installation.dart';
+import '../engine/backends/rnscripter/rnscripter_installation.dart';
 import '../engine/backends/siglus/core_siglus_api.dart';
 import '../engine/shared/native_library.dart';
 import '../models/game_engine.dart';
@@ -260,6 +261,7 @@ class GameImporter {
       final subdirs = <Directory>[];
       var hasSena = false;
       var hasSiglus = false;
+      var hasRnscripter = false;
       try {
         final entries = dir.listSync(followLinks: false);
         if (RenpyInstallation.find(dir, entries) != null) {
@@ -269,6 +271,7 @@ class GameImporter {
         if (RenpyInstallation.isApplicationBundle(dir.path)) return;
         hasSena = _hasSenaStartup(entries);
         hasSiglus = _hasSiglusProject(dir, entries);
+        hasRnscripter = RnscripterInstallation.detects(entries);
         for (final entity in entries) {
           if (entity is File && _isSystemIniName(_basename(entity.path))) {
             hasSystemIni = true;
@@ -294,6 +297,7 @@ class GameImporter {
           hasDataXp3 ||
           hasStartupTjs ||
           hasSiglus ||
+          hasRnscripter ||
           rootXp3Count > 0 ||
           _hasKatzeStartup(dir)) {
         found.add(dir.path);
@@ -343,6 +347,7 @@ class GameImporter {
     var hasStartupTjs = false;
     var rootXp3Count = 0;
     var hasSiglus = false;
+    var hasRnscripter = false;
     try {
       final entries = directory.listSync(followLinks: false);
       if (RenpyInstallation.find(directory, entries) != null) {
@@ -359,6 +364,7 @@ class GameImporter {
       }
       if (_hasSenaStartup(entries)) return GameEngineKind.sena;
       hasSiglus = _hasSiglusProject(directory, entries);
+      hasRnscripter = RnscripterInstallation.detects(entries);
       for (final entity in entries) {
         if (entity is! File) continue;
         final name = _basename(entity.path);
@@ -384,6 +390,7 @@ class GameImporter {
     if (hasDataXp3 || hasStartupTjs || rootXp3Count > 0) {
       return GameEngineKind.krkr;
     }
+    if (hasRnscripter) return GameEngineKind.rnscripter;
     return GameEngineKind.art3m1s;
   }
 
@@ -399,7 +406,8 @@ class GameImporter {
     final detected = detectDirectoryEngine(path);
     if (detected == GameEngineKind.siglus ||
         detected == GameEngineKind.sena ||
-        detected == GameEngineKind.renpy) {
+        detected == GameEngineKind.renpy ||
+        detected == GameEngineKind.rnscripter) {
       return detected;
     }
     return declaredEngine ?? detected;

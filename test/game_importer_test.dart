@@ -74,6 +74,61 @@ void main() {
     expect(GameImporter.detectDirectoryEngine(root.path), GameEngineKind.rfvp);
   });
 
+  test(
+    'RNScripter recognizes split and encrypted scripts without matching numbered text',
+    () {
+      final root = Directory.systemTemp.createTempSync('art3m1s_rnscripter_');
+      addTearDown(() => root.deleteSync(recursive: true));
+
+      final plain = Directory.fromUri(root.uri.resolve('plain/'))..createSync();
+      File.fromUri(plain.uri.resolve('00.TXT')).writeAsStringSync('*define\n');
+      File.fromUri(
+        plain.uri.resolve('02.txt'),
+      ).writeAsStringSync('game\n*start\nend\n');
+      final encrypted = Directory.fromUri(root.uri.resolve('encrypted/'))
+        ..createSync();
+      File.fromUri(encrypted.uri.resolve('NSCRIPT.DAT')).writeAsBytesSync(
+        '*define\r\ngame\r\n*start\r\nend\r\n'.codeUnits
+            .map((c) => c ^ 0x84)
+            .toList(),
+      );
+      final notes = Directory.fromUri(root.uri.resolve('notes/'))..createSync();
+      File.fromUri(notes.uri.resolve('0.txt')).writeAsStringSync('game notes');
+      File.fromUri(notes.uri.resolve('1.txt')).writeAsStringSync('read this');
+      File.fromUri(
+        notes.uri.resolve('NSCRIPT.DAT'),
+      ).writeAsStringSync('not a script');
+
+      expect(
+        GameImporter.discoverUnpackedProjects(
+          root.path,
+        ).map(GameImporter.normalizeLibraryPath),
+        unorderedEquals([
+          GameImporter.normalizeLibraryPath(plain.path),
+          GameImporter.normalizeLibraryPath(encrypted.path),
+        ]),
+      );
+      for (final game in [plain, encrypted]) {
+        expect(
+          GameImporter.detectDirectoryEngine(game.path),
+          GameEngineKind.rnscripter,
+        );
+        expect(
+          GameImporter.resolveProjectEngine(
+            game.path,
+            isArchive: false,
+            declaredEngine: GameEngineKind.art3m1s,
+          ),
+          GameEngineKind.rnscripter,
+        );
+      }
+      expect(
+        GameImporter.detectDirectoryEngine(notes.path),
+        GameEngineKind.art3m1s,
+      );
+    },
+  );
+
   test('Ren’Py detects nested project scripts and keeps the selected root', () {
     final root = Directory.systemTemp.createTempSync('art3m1s_renpy_');
     addTearDown(() => root.deleteSync(recursive: true));

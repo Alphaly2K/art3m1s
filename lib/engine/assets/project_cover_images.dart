@@ -177,7 +177,9 @@ Future<CoverImageCatalog> _scan(ProjectCoverImages source) async {
     GameEngineKind.krkr => RegExp(r'\.xp3$'),
     GameEngineKind.katze => RegExp(r'\.int$'),
     GameEngineKind.rfvp => RegExp(r'\.bin$'),
-    GameEngineKind.siglus || GameEngineKind.renpy => RegExp(r'(?!)'),
+    GameEngineKind.siglus ||
+    GameEngineKind.renpy ||
+    GameEngineKind.rnscripter => RegExp(r'(?!)'),
   };
   if (isArchive && source.engine != GameEngineKind.art3m1s) {
     archives.add(input.path);
@@ -249,7 +251,9 @@ Future<CoverImageCatalog> _scan(ProjectCoverImages source) async {
         GameEngineKind.krkr => _xp3Images(archive, displayName),
         GameEngineKind.katze => _katzeImages(archive, displayName),
         GameEngineKind.rfvp => _rfvpImages(archive, displayName),
-        GameEngineKind.siglus || GameEngineKind.renpy => null,
+        GameEngineKind.siglus ||
+        GameEngineKind.renpy ||
+        GameEngineKind.rnscripter => null,
       };
       if (entries == null) {
         skipped.add(displayName);

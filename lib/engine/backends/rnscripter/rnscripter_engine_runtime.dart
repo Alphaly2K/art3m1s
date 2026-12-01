@@ -1,0 +1,336 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:ffi/ffi.dart';
+
+import '../../../models/game_engine.dart';
+import '../../../models/input_gate.dart';
+import '../../../services/logger.dart';
+import '../../../services/text_translation_service.dart';
+import '../../engine_runtime.dart';
+
+class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
+  RnscripterEngineRuntime() : super(GameEngineKind.rnscripter);
+
+  _RnscripterApi? _api;
+  Pointer<Void> _runtime = nullptr;
+  Pointer<Uint8> _pixels = nullptr;
+  int _width = 0;
+  int _height = 0;
+  int _pointerX = 0;
+  int _pointerY = 0;
+  bool _framePending = false;
+  bool _exited = false;
+  bool _leftPressed = false;
+  bool _hostSuspended = false;
+  String? _root;
+  String? _saveDir;
+  TextTranslationService? _translation;
+  InputGatePolicy _inputGate = InputGatePolicy.full;
+  EngineSessionState _sessionState = EngineSessionState.active;
+
+  @override
+  bool get isInitialized => _api != null;
+  @override
+  int get stageWidth => _width;
+  @override
+  int get stageHeight => _height;
+  @override
+  EngineSessionState get sessionState => _sessionState;
+  @override
+  Set<EngineSessionState> get supportedSessionStates => const {
+    EngineSessionState.active,
+    EngineSessionState.frozen,
+  };
+
+  @override
+  Future<EngineSessionState> setSessionState(EngineSessionState state) async {
+    final applied = state == EngineSessionState.active
+        ? state
+        : EngineSessionState.frozen;
+    if (_sessionState != applied) {
+      _sessionState = applied;
+      _syncPause();
+    }
+    return applied;
+  }
+
+  void setHostSuspended(bool suspended) {
+    if (_hostSuspended == suspended) return;
+    _hostSuspended = suspended;
+    _syncPause();
+  }
+
+  bool get _paused => _hostSuspended || !_sessionState.isRunning;
+
+  void _syncPause() {
+    if (_paused) _leftPressed = false;
+    if (_runtime != nullptr) _api!.setPaused(_runtime, _paused);
+  }
+
+  @override
+  Future<void> initialize() async {
+    if (_api != null) return;
+    final configured = Platform.environment['ART3M1S_RNSCRIPTER_LIBRARY'];
+    if (configured != null && configured.isNotEmpty) {
+      _api = _RnscripterApi(DynamicLibrary.open(configured));
+      return;
+    }
+    if (!Platform.isMacOS) {
+      throw StateError('当前平台的应用构建未包含 RNScripter 播放组件');
+    }
+    final executable = File(Platform.resolvedExecutable).parent;
+    final library =
+        '${executable.parent.path}/Frameworks/'
+        'libart3m1s_rnscripter_host.dylib';
+    if (!File(library).existsSync()) {
+      throw StateError('当前应用构建未包含 RNScripter 播放组件');
+    }
+    _api = _RnscripterApi(DynamicLibrary.open(library));
+  }
+
+  @override
+  Future<Uint8List?> prepareProject({
+    required String projectPath,
+    required bool isArchive,
+    required bool environmentPatchEnabled,
+    required String platform,
+  }) async {
+    if (isArchive) throw StateError('请选择 RNScripter 游戏目录');
+    _root = projectPath;
+    return Uint8List(0);
+  }
+
+  @override
+  void setSaveDir(String dir) => _saveDir = dir;
+
+  @override
+  bool loadProjectBytes(Uint8List iniContent, {String platform = 'WINDOWS'}) {
+    final api = _api;
+    final root = _root;
+    if (api == null || root == null) return false;
+    _closeRuntime();
+    final runtime = using(
+      (arena) => api.open(root.toNativeUtf8(allocator: arena)),
+    );
+    if (runtime == nullptr) return false;
+    _runtime = runtime;
+    _width = api.width(runtime);
+    _height = api.height(runtime);
+    if (_width <= 0 || _width > 4096 || _height <= 0 || _height > 4096) {
+      _closeRuntime();
+      return false;
+    }
+    final saveDir = _saveDir;
+    if (saveDir != null && saveDir.isNotEmpty) {
+      final result = using(
+        (arena) => api.setSaveDirectory(
+          runtime,
+          saveDir.toNativeUtf8(allocator: arena),
+        ),
+      );
+      if (result != 0) {
+        _closeRuntime();
+        throw StateError('无法打开 RNScripter 游戏的存档目录');
+      }
+    }
+    _pixels = malloc<Uint8>(_width * _height * 4);
+    _exited = false;
+    _syncTranslation();
+    _syncPause();
+    return true;
+  }
+
+  void _closeRuntime() {
+    if (_runtime != nullptr) {
+      _api?.close(_runtime);
+      _runtime = nullptr;
+    }
+    if (_pixels != nullptr) {
+      malloc.free(_pixels);
+      _pixels = nullptr;
+    }
+    _framePending = false;
+    _width = 0;
+    _height = 0;
+    _pointerX = 0;
+    _pointerY = 0;
+    _leftPressed = false;
+  }
+
+  @override
+  void shutdown() {
+    configureTranslation(null);
+    _closeRuntime();
+    _api = null;
+    _root = null;
+    _saveDir = null;
+  }
+
+  @override
+  void configureTranslation(TextTranslationService? service) {
+    final previous = _translation;
+    if (identical(previous, service)) return;
+    _translation = service;
+    _syncTranslation();
+    if (previous != null) unawaited(previous.dispose());
+  }
+
+  void _syncTranslation() {
+    if (_runtime == nullptr) return;
+    final service = _translation;
+    final replacements = service != null && service.hostTranslationEnabled
+        ? service.hostReplacementTable
+        : const <String, String>{};
+    final status = using(
+      (arena) => _api!.setTranslation(
+        _runtime,
+        jsonEncode(replacements).toNativeUtf8(allocator: arena),
+      ),
+    );
+    if (status != 0) Log.warn('[RNScripter] 无法加载翻译对照表');
+  }
+
+  bool get _acceptsInput => _runtime != nullptr && !_exited && !_paused;
+
+  bool _advance(int deltaMs) {
+    if (!_acceptsInput) return false;
+    final status = _api!.tick(_runtime, deltaMs.clamp(0, 1000));
+    if (status == 1) _framePending = true;
+    if (status == 2 || status < 0) {
+      if (status < 0) Log.error('[RNScripter] 游戏运行失败');
+      _exited = true;
+      return false;
+    }
+    return true;
+  }
+
+  @override
+  bool isExitRequested() => _exited;
+
+  @override
+  bool advanceWithoutRender(int deltaMs) => _advance(deltaMs);
+
+  @override
+  Uint8List? advanceAndRender(int deltaMs) {
+    if (!_advance(deltaMs) || !_framePending) return null;
+    _framePending = false;
+    final length = _width * _height * 4;
+    final status = _api!.readRgba(_runtime, _pixels, length);
+    return status == 0 ? Uint8List.fromList(_pixels.asTypedList(length)) : null;
+  }
+
+  @override
+  void configureInputGate(InputGatePolicy gate) => _inputGate = gate;
+
+  @override
+  void feedMouse(int x, int y) {
+    if (!_inputGate.mouseMove) return;
+    _pointerX = x;
+    _pointerY = y;
+  }
+
+  @override
+  void feedClick() {
+    if (_inputGate.mouseButtons && _acceptsInput) {
+      _api!.click(_runtime, _pointerX, _pointerY);
+    }
+  }
+
+  @override
+  void feedMouseButton(int button, bool pressed) {
+    if (button != 1) return;
+    if (!pressed && _leftPressed) feedClick();
+    _leftPressed = pressed && _acceptsInput && _inputGate.mouseButtons;
+  }
+
+  @override
+  void feedKey(int keyCode, bool pressed) {
+    if (pressed) _sendKey(_inputGate.filterKey(keyCode));
+  }
+
+  @override
+  void feedForwardedKey(int keyCode, bool pressed) {
+    if (pressed) _sendKey(_inputGate.filterForwardedKey(keyCode));
+  }
+
+  void _sendKey(int? keyCode) {
+    if (!_acceptsInput) return;
+    if (keyCode != null && keyCode >= 0 && keyCode <= 0xff) {
+      _api!.key(_runtime, keyCode);
+    }
+  }
+}
+
+class _RnscripterApi {
+  _RnscripterApi(DynamicLibrary library)
+    : open = library
+          .lookupFunction<
+            Pointer<Void> Function(Pointer<Utf8>),
+            Pointer<Void> Function(Pointer<Utf8>)
+          >('arns_open'),
+      close = library
+          .lookupFunction<
+            Void Function(Pointer<Void>),
+            void Function(Pointer<Void>)
+          >('arns_close'),
+      width = library
+          .lookupFunction<
+            Uint32 Function(Pointer<Void>),
+            int Function(Pointer<Void>)
+          >('arns_width'),
+      height = library
+          .lookupFunction<
+            Uint32 Function(Pointer<Void>),
+            int Function(Pointer<Void>)
+          >('arns_height'),
+      tick = library
+          .lookupFunction<
+            Int32 Function(Pointer<Void>, Uint32),
+            int Function(Pointer<Void>, int)
+          >('arns_tick'),
+      click = library
+          .lookupFunction<
+            Void Function(Pointer<Void>, Int32, Int32),
+            void Function(Pointer<Void>, int, int)
+          >('arns_click'),
+      key = library
+          .lookupFunction<
+            Void Function(Pointer<Void>, Uint32),
+            void Function(Pointer<Void>, int)
+          >('arns_key'),
+      readRgba = library
+          .lookupFunction<
+            Int32 Function(Pointer<Void>, Pointer<Uint8>, Size),
+            int Function(Pointer<Void>, Pointer<Uint8>, int)
+          >('arns_read_rgba'),
+      setTranslation = library
+          .lookupFunction<
+            Int32 Function(Pointer<Void>, Pointer<Utf8>),
+            int Function(Pointer<Void>, Pointer<Utf8>)
+          >('arns_set_translation'),
+      setSaveDirectory = library
+          .lookupFunction<
+            Int32 Function(Pointer<Void>, Pointer<Utf8>),
+            int Function(Pointer<Void>, Pointer<Utf8>)
+          >('arns_set_save_directory'),
+      setPaused = library
+          .lookupFunction<
+            Void Function(Pointer<Void>, Bool),
+            void Function(Pointer<Void>, bool)
+          >('arns_set_paused');
+
+  final Pointer<Void> Function(Pointer<Utf8>) open;
+  final void Function(Pointer<Void>) close;
+  final int Function(Pointer<Void>) width, height;
+  final int Function(Pointer<Void>, int) tick;
+  final void Function(Pointer<Void>, int, int) click;
+  final void Function(Pointer<Void>, int) key;
+  final int Function(Pointer<Void>, Pointer<Uint8>, int) readRgba;
+  final int Function(Pointer<Void>, Pointer<Utf8>) setTranslation;
+  final int Function(Pointer<Void>, Pointer<Utf8>) setSaveDirectory;
+  final void Function(Pointer<Void>, bool) setPaused;
+}
