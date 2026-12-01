@@ -34,7 +34,7 @@ $env:RENPY_DISABLE_BACKUPS = 'I take responsibility for this.'
 flutter test tool/integration_tests/renpy_session_test.dart
 ```
 
-在 macOS 或 Linux 上运行 `flutter test tool/integration_tests/renpy_exit_test.dart` 可验证暂停会话中的子进程异常退出。该测试使用临时生成的 shell 程序，无需 SDK。
+在 macOS 或 Linux 上运行 `flutter test tool/integration_tests/renpy_exit_test.dart` 可验证暂停会话中的子进程异常退出，以及首帧前启动失败时普通模式和大屏幕模式的清理。该测试使用临时生成的 shell 程序，无需 SDK。
 
 ## RFVP 播放器版本
 

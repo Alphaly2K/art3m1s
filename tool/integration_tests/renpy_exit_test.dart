@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:art3m1s/engine/engine_runtime.dart';
 import 'package:art3m1s/models/game_engine.dart';
 import 'package:art3m1s/models/game_entry.dart';
+import 'package:art3m1s/navigation/player_page_route.dart';
 import 'package:art3m1s/screens/player_screen.dart';
 import 'package:art3m1s/services/logger.dart';
 import 'package:flutter/material.dart';
@@ -12,6 +14,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _child = r'''#!/bin/sh
+if [ -e "$3/hold-startup" ]; then
+    touch "$3/starting"
+    while [ ! -e "$3/fail-startup" ]; do
+        sleep 0.03
+    done
+    exit 19
+fi
 while IFS= read -r command; do
     case "$command" in
         *'"type":"frame"'*) printf 'RNP1\001\000\000\000\001\000\000\000\377\000\000\377' ;;
@@ -23,7 +32,7 @@ done
 
 void main() {
   final binding = LiveTestWidgetsFlutterBinding();
-  testWidgets('a suspended Ren’Py player ends when its child exits', (
+  testWidgets('Ren’Py ends the right session when its child exits', (
     tester,
   ) async {
     final root = Directory.systemTemp.createTempSync('art3m1s-renpy-exit-');
@@ -49,9 +58,18 @@ void main() {
       final chmod = await Process.run('chmod', ['u+x', interpreter.path]);
       expect(chmod.exitCode, 0, reason: '${chmod.stderr}');
     }
-    final game = Directory.fromUri(root.uri.resolve('project/game/'))
-      ..createSync(recursive: true);
-    File.fromUri(game.uri.resolve('script.rpy')).createSync();
+    Directory createProject(String name, {bool holdStartup = false}) {
+      final project = Directory.fromUri(root.uri.resolve('$name/'));
+      File.fromUri(
+        project.uri.resolve('game/script.rpy'),
+      ).createSync(recursive: true);
+      if (holdStartup) {
+        File.fromUri(project.uri.resolve('hold-startup')).createSync();
+      }
+      return project;
+    }
+
+    final game = createProject('project');
     // ignore: invalid_use_of_visible_for_testing_member
     SharedPreferences.setMockInitialValues({
       'renpy_sdk_path': launcher.parent.path,
@@ -66,26 +84,39 @@ void main() {
     }
 
     var ended = 0;
-    Widget player(EngineSessionState state) => ProviderScope(
-      child: MaterialApp(
-        home: PlayerScreen(
-          gameId: 'renpy-exit',
-          projectPath: game.parent.path,
-          source: GameSource.directory,
-          engine: GameEngineKind.renpy,
-          translationEnabled: false,
-          translationPatchPath: '',
-          environmentPatchEnabled: false,
-          addedAt: DateTime(2026),
-          ps5BigScreen: true,
-          sessionState: state,
-          onSessionEnded: () => ended += 1,
-        ),
+    PlayerScreen player(
+      Directory project, {
+      EngineSessionState? sessionState,
+    }) => PlayerScreen(
+      key: ValueKey(project.path),
+      gameId: project.uri.pathSegments.lastWhere(
+        (segment) => segment.isNotEmpty,
       ),
+      projectPath: project.path,
+      source: GameSource.directory,
+      engine: GameEngineKind.renpy,
+      translationEnabled: false,
+      translationPatchPath: '',
+      environmentPatchEnabled: false,
+      addedAt: DateTime(2026),
+      ps5BigScreen: sessionState != null,
+      sessionState: sessionState ?? EngineSessionState.active,
+      onSessionEnded: sessionState == null ? null : () => ended += 1,
     );
+    Widget bigScreen(Directory project, EngineSessionState state) =>
+        ProviderScope(
+          child: MaterialApp(home: player(project, sessionState: state)),
+        );
+
+    Future<void> waitForStartup(Directory project) => until(
+      () => File.fromUri(project.uri.resolve('starting')).existsSync(),
+      'the child started before producing its first frame',
+    );
+    void failStartup(Directory project) =>
+        File.fromUri(project.uri.resolve('fail-startup')).createSync();
 
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await tester.pumpWidget(player(EngineSessionState.active));
+    await tester.pumpWidget(bigScreen(game, EngineSessionState.active));
     try {
       await until(
         () => find
@@ -95,7 +126,7 @@ void main() {
         'the child delivered a frame while active',
       );
       expect(ended, 0);
-      await tester.pumpWidget(player(EngineSessionState.suspended));
+      await tester.pumpWidget(bigScreen(game, EngineSessionState.suspended));
       await until(
         () => Log.entries.any(
           (entry) => entry.message.startsWith('[Ren’Py] 17:'),
@@ -106,7 +137,71 @@ void main() {
         () => ended == 1,
         'the child exited while the ticker was paused',
       );
+
+      final suspendedStartup = createProject('suspended', holdStartup: true);
+      await tester.pumpWidget(
+        bigScreen(suspendedStartup, EngineSessionState.active),
+      );
+      await waitForStartup(suspendedStartup);
+      await tester.pumpWidget(
+        bigScreen(suspendedStartup, EngineSessionState.suspended),
+      );
+      failStartup(suspendedStartup);
+      await until(
+        () => ended == 2,
+        'a suspended session is released on startup failure',
+      );
+
+      final navigatorKey = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            key: const ValueKey('ordinary-library'),
+            navigatorKey: navigatorKey,
+            home: const Scaffold(body: Text('Library')),
+          ),
+        ),
+      );
+      final navigator = navigatorKey.currentState!;
+      for (final covered in [false, true]) {
+        final project = createProject('ordinary-$covered', holdStartup: true);
+        final route = PlayerPageRoute<void>(builder: (_) => player(project));
+        unawaited(navigator.push(route));
+        await tester.pump();
+        await waitForStartup(project);
+        final newer = MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text('Newer route')),
+        );
+        if (covered) {
+          unawaited(navigator.push(newer));
+          await tester.pump();
+          expect(newer.isCurrent, isTrue);
+        }
+        failStartup(project);
+        await until(
+          () => !route.isActive,
+          'only the failed player route is removed',
+        );
+        if (covered) {
+          expect(newer.isCurrent, isTrue);
+          navigator.pop();
+        } else {
+          await until(
+            () => find.textContaining('游戏启动失败').evaluate().isNotEmpty,
+            'the ordinary library displays the startup error',
+          );
+        }
+        await until(
+          () => find.text('Library').evaluate().isNotEmpty,
+          'the ordinary library is visible',
+        );
+      }
     } finally {
+      for (final project in root.listSync().whereType<Directory>()) {
+        if (File.fromUri(project.uri.resolve('hold-startup')).existsSync()) {
+          failStartup(project);
+        }
+      }
       await binding.handleRequestAppExit();
       await tester.pumpWidget(const SizedBox.shrink());
     }

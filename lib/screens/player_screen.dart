@@ -396,10 +396,21 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     } catch (error, stackTrace) {
       Log.error('[Player] 初始化失败: $error\n$stackTrace');
       _bridge.shutdown();
-      if (mounted && !_closing) {
-        notify(context, '游戏启动失败: $error');
-      }
+      _reportStartupFailure('游戏启动失败: $error');
     }
+  }
+
+  void _reportStartupFailure(String message) {
+    if (!mounted || _closing) return;
+    if (_bridge is! RenpyEngineRuntime) {
+      notify(context, message);
+      return;
+    }
+    if (widget.sessionState.isRunning &&
+        ModalRoute.isCurrentOf(context) != false) {
+      notify(context, message);
+    }
+    _closePlayer();
   }
 
   Future<void> _initializePlayer() async {
@@ -489,9 +500,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       );
     } catch (error) {
       Log.error('[Player] 项目资源挂载失败: $error');
-      if (mounted) {
-        notify(context, '项目资源挂载失败: $error');
-      }
+      _reportStartupFailure('项目资源挂载失败: $error');
       return;
     }
     if (!mounted || _closing || iniContent == null) return;
@@ -555,9 +564,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     );
     if (!mounted || _closing) return;
     if (!loaded) {
-      if (mounted) {
-        notify(context, '项目加载失败');
-      }
+      _reportStartupFailure('项目加载失败');
       return;
     }
 
@@ -1128,9 +1135,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       onSessionEnded();
       return;
     }
-    if (mounted) {
-      Navigator.of(context).pop();
+    if (!mounted) return;
+    final navigator = Navigator.of(context);
+    if (_bridge is RenpyEngineRuntime) {
+      final route = ModalRoute.of(context);
+      if (route != null) {
+        if (!route.isActive) return;
+        if (!route.isCurrent) {
+          navigator.removeRoute(route);
+          return;
+        }
+      }
     }
+    navigator.pop();
   }
 
   void _freezeToHome() {
