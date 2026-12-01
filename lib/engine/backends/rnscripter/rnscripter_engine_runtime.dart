@@ -15,6 +15,9 @@ import '../../engine_runtime.dart';
 class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
   RnscripterEngineRuntime() : super(GameEngineKind.rnscripter);
 
+  static const _maxTranslationRequestBytes = 65536;
+  static const _maxTranslationRequestsPerTick = 4;
+
   _RnscripterApi? _api;
   Pointer<Void> _runtime = nullptr;
   Pointer<Uint8> _pixels = nullptr;
@@ -29,6 +32,9 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
   String? _root;
   String? _saveDir;
   TextTranslationService? _translation;
+  Pointer<Uint8> _translationRequest = nullptr;
+  int _translationGeneration = 0;
+  bool _translationCacheDirty = false;
   InputGatePolicy _inputGate = InputGatePolicy.full;
   EngineSessionState _sessionState = EngineSessionState.active;
 
@@ -139,12 +145,15 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
     }
     _pixels = malloc<Uint8>(_width * _height * 4);
     _exited = false;
-    _syncTranslation();
+    _configureNativeTranslation();
     _syncPause();
     return true;
   }
 
   void _closeRuntime() {
+    _translationGeneration++;
+    _translationCacheDirty = false;
+    _freeTranslationBuffer();
     if (_runtime != nullptr) {
       _api?.close(_runtime);
       _runtime = nullptr;
@@ -163,8 +172,8 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
 
   @override
   void shutdown() {
-    configureTranslation(null);
     _closeRuntime();
+    configureTranslation(null);
     _api = null;
     _root = null;
     _saveDir = null;
@@ -174,13 +183,37 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
   void configureTranslation(TextTranslationService? service) {
     final previous = _translation;
     if (identical(previous, service)) return;
+    _translationGeneration++;
+    if (_translationRequest != nullptr) _stopNativeTranslationRequests();
     _translation = service;
-    _syncTranslation();
+    _configureNativeTranslation();
     if (previous != null) unawaited(previous.dispose());
   }
 
-  void _syncTranslation() {
+  void _configureNativeTranslation() {
     if (_runtime == nullptr) return;
+    _syncTranslationCache();
+    if (_translation?.hostOnlineEnabled != true) return;
+    if (_api!.setOnlineTranslation(_runtime, true) != 0) {
+      Log.warn('[RNScripter] 无法启用在线翻译');
+      return;
+    }
+    _translationRequest = malloc<Uint8>(_maxTranslationRequestBytes);
+  }
+
+  void _stopNativeTranslationRequests() {
+    _api!.setOnlineTranslation(_runtime, false);
+    _freeTranslationBuffer();
+  }
+
+  void _freeTranslationBuffer() {
+    if (_translationRequest == nullptr) return;
+    malloc.free(_translationRequest);
+    _translationRequest = nullptr;
+  }
+
+  void _syncTranslationCache() {
+    _translationCacheDirty = false;
     final service = _translation;
     final replacements = service != null && service.hostTranslationEnabled
         ? service.hostReplacementTable
@@ -194,10 +227,42 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
     if (status != 0) Log.warn('[RNScripter] 无法加载翻译对照表');
   }
 
+  void _drainTranslationRequests() {
+    final service = _translation;
+    if (service == null || _translationRequest == nullptr) return;
+    final generation = _translationGeneration;
+    for (var i = 0; i < _maxTranslationRequestsPerTick; i++) {
+      final length = _api!.takeTranslationRequest(
+        _runtime,
+        _translationRequest,
+        _maxTranslationRequestBytes,
+      );
+      if (length == 0) return;
+      if (length < 0 || length > _maxTranslationRequestBytes) {
+        Log.warn('[RNScripter] 无法读取在线翻译请求');
+        _stopNativeTranslationRequests();
+        return;
+      }
+      final source = utf8.decode(_translationRequest.asTypedList(length));
+      service.enqueue(
+        source,
+        onComplete: (value) {
+          if (generation == _translationGeneration &&
+              !_exited &&
+              value != null &&
+              value.isNotEmpty) {
+            _translationCacheDirty = true;
+          }
+        },
+      );
+    }
+  }
+
   bool get _acceptsInput => _runtime != nullptr && !_exited && !_paused;
 
   bool _advance(int deltaMs) {
     if (!_acceptsInput) return false;
+    if (_translationCacheDirty) _syncTranslationCache();
     final status = _api!.tick(_runtime, deltaMs.clamp(0, 1000));
     if (status == 1) _framePending = true;
     if (status == 2 || status < 0) {
@@ -205,6 +270,7 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
       _exited = true;
       return false;
     }
+    _drainTranslationRequests();
     return true;
   }
 
@@ -312,6 +378,16 @@ class _RnscripterApi {
             Int32 Function(Pointer<Void>, Pointer<Utf8>),
             int Function(Pointer<Void>, Pointer<Utf8>)
           >('arns_set_translation'),
+      setOnlineTranslation = library
+          .lookupFunction<
+            Int32 Function(Pointer<Void>, Bool),
+            int Function(Pointer<Void>, bool)
+          >('arns_set_online_translation'),
+      takeTranslationRequest = library
+          .lookupFunction<
+            IntPtr Function(Pointer<Void>, Pointer<Uint8>, Size),
+            int Function(Pointer<Void>, Pointer<Uint8>, int)
+          >('arns_take_translation_request'),
       setSaveDirectory = library
           .lookupFunction<
             Int32 Function(Pointer<Void>, Pointer<Utf8>),
@@ -331,6 +407,8 @@ class _RnscripterApi {
   final void Function(Pointer<Void>, int) key;
   final int Function(Pointer<Void>, Pointer<Uint8>, int) readRgba;
   final int Function(Pointer<Void>, Pointer<Utf8>) setTranslation;
+  final int Function(Pointer<Void>, bool) setOnlineTranslation;
+  final int Function(Pointer<Void>, Pointer<Uint8>, int) takeTranslationRequest;
   final int Function(Pointer<Void>, Pointer<Utf8>) setSaveDirectory;
   final void Function(Pointer<Void>, bool) setPaused;
 }
