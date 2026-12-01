@@ -11,6 +11,7 @@ import '../../../models/input_gate.dart';
 import '../../../services/logger.dart';
 import '../../../services/text_translation_service.dart';
 import '../../engine_runtime.dart';
+import '../../shared/shared_texture_session.dart';
 
 class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
   RnscripterEngineRuntime() : super(GameEngineKind.rnscripter);
@@ -26,6 +27,9 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
   int _pointerX = 0;
   int _pointerY = 0;
   bool _framePending = false;
+  bool _hasRenderedFrame = false;
+  int _surfaceEpoch = 0;
+  int? _sharedTextureId;
   bool _exited = false;
   bool _leftPressed = false;
   bool _hostSuspended = false;
@@ -60,8 +64,12 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
     if (_sessionState != applied) {
       _sessionState = applied;
       _syncPause();
+      if (!applied.isRunning) {
+        _invalidateSharedTexture();
+        await SharedTextureSessionCoordinator.release(this);
+      }
     }
-    return applied;
+    return _sessionState;
   }
 
   void setHostSuspended(bool suspended) {
@@ -151,6 +159,8 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
   }
 
   void _closeRuntime() {
+    _invalidateSharedTexture();
+    unawaited(SharedTextureSessionCoordinator.release(this));
     _translationGeneration++;
     _translationCacheDirty = false;
     _freeTranslationBuffer();
@@ -163,6 +173,7 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
       _pixels = nullptr;
     }
     _framePending = false;
+    _hasRenderedFrame = false;
     _width = 0;
     _height = 0;
     _pointerX = 0;
@@ -265,11 +276,105 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
 
   bool get _acceptsInput => _runtime != nullptr && !_exited && !_paused;
 
+  bool get supportsSharedTexture => Platform.isMacOS && _api?.surface != null;
+
+  @override
+  bool get hasActiveSharedTexture => _sharedTextureId != null;
+  @override
+  int? get sharedTextureId => _sharedTextureId;
+  @override
+  int get sharedTextureWidth => hasActiveSharedTexture ? _width : 0;
+  @override
+  int get sharedTextureHeight => hasActiveSharedTexture ? _height : 0;
+
+  @override
+  Future<int?> enableSharedTexture({int? outputWidth, int? outputHeight}) {
+    final surface = _api?.surface;
+    final runtime = _runtime;
+    if (!Platform.isMacOS ||
+        surface == null ||
+        runtime == nullptr ||
+        !_sessionState.isRunning ||
+        _exited) {
+      return Future.value(null);
+    }
+    final epoch = _surfaceEpoch;
+    bool stillActive() =>
+        epoch == _surfaceEpoch && _sessionState.isRunning && !_exited;
+    return SharedTextureSessionCoordinator.runWithOwnership<int?>(
+      this,
+      _releaseSharedTexture,
+      () async {
+        if (!stillActive()) return null;
+        if (_sharedTextureId != null) return _sharedTextureId;
+        try {
+          final descriptor = await SharedTextureHost.create(_width, _height);
+          if (stillActive() && descriptor != null) {
+            final id = descriptor['textureId'];
+            final handle = descriptor['handle'];
+            if (id is int &&
+                id >= 0 &&
+                descriptor['kind'] == 2 &&
+                handle is int &&
+                handle != 0) {
+              final status = surface.attach(
+                runtime,
+                Pointer.fromAddress(handle),
+                _width,
+                _height,
+              );
+              if (status == 0) {
+                _sharedTextureId = id;
+                _framePending = _hasRenderedFrame;
+                return id;
+              }
+              surface.detach(runtime);
+            }
+            Log.warn('[RNScripter] 无法绑定共享纹理，使用 RGBA 回读');
+          }
+        } catch (error) {
+          Log.warn('[RNScripter] 无法创建共享纹理，使用 RGBA 回读: $error');
+        }
+        await _releaseSharedTexture();
+        return null;
+      },
+    );
+  }
+
+  void _invalidateSharedTexture() {
+    _surfaceEpoch++;
+    _detachSharedTexture();
+  }
+
+  void _detachSharedTexture() {
+    if (_sharedTextureId == null) return;
+    _api!.surface!.detach(_runtime);
+    _sharedTextureId = null;
+    _framePending = _hasRenderedFrame;
+  }
+
+  Future<void> _releaseSharedTexture() async {
+    _detachSharedTexture();
+    try {
+      await SharedTextureHost.release();
+    } catch (error) {
+      Log.warn('[RNScripter] 无法释放共享纹理: $error');
+    }
+  }
+
+  void _fallbackToReadback() {
+    _invalidateSharedTexture();
+    unawaited(SharedTextureSessionCoordinator.release(this));
+  }
+
   bool _advance(int deltaMs) {
     if (!_acceptsInput) return false;
     if (_translationCacheDirty) _syncTranslationCache();
     final status = _api!.tick(_runtime, deltaMs.clamp(0, 1000));
-    if (status == 1) _framePending = true;
+    if (status == 1) {
+      _hasRenderedFrame = true;
+      _framePending = true;
+    }
     if (status == 2 || status < 0) {
       if (status < 0) Log.error('[RNScripter] 游戏运行失败');
       _exited = true;
@@ -284,6 +389,29 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
 
   @override
   bool advanceWithoutRender(int deltaMs) => _advance(deltaMs);
+
+  @override
+  int advanceAndPresent(int deltaMs) {
+    if (!hasActiveSharedTexture || !_advance(deltaMs) || !_framePending) {
+      return 0;
+    }
+    if (_api!.surface!.present(_runtime) != 0) {
+      Log.warn('[RNScripter] 无法呈现共享纹理，使用 RGBA 回读');
+      _fallbackToReadback();
+      return -1;
+    }
+    _framePending = false;
+    final epoch = _surfaceEpoch;
+    final textureId = _sharedTextureId;
+    unawaited(
+      SharedTextureHost.frameAvailable().catchError((Object error) {
+        if (_surfaceEpoch != epoch || _sharedTextureId != textureId) return;
+        Log.warn('[RNScripter] 无法通知共享纹理新帧，使用 RGBA 回读: $error');
+        _fallbackToReadback();
+      }),
+    );
+    return 1;
+  }
 
   @override
   Uint8List? advanceAndRender(int deltaMs) {
@@ -363,7 +491,8 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
 
 class _RnscripterApi {
   _RnscripterApi(DynamicLibrary library)
-    : open = library
+    : surface = _RnscripterSurfaceApi.load(library),
+      open = library
           .lookupFunction<
             Pointer<Void> Function(Pointer<Utf8>),
             Pointer<Void> Function(Pointer<Utf8>)
@@ -475,6 +604,7 @@ class _RnscripterApi {
     }
   }
 
+  final _RnscripterSurfaceApi? surface;
   final Pointer<Void> Function(Pointer<Utf8>) open;
   final void Function(Pointer<Void>) close;
   final int Function(Pointer<Void>) width, height;
@@ -493,4 +623,33 @@ class _RnscripterApi {
   takeTranslationRequest;
   final int Function(Pointer<Void>, Pointer<Utf8>) setSaveDirectory;
   final void Function(Pointer<Void>, bool) setPaused;
+}
+
+final class _RnscripterSurfaceApi {
+  _RnscripterSurfaceApi(this.attach, this.detach, this.present);
+
+  static _RnscripterSurfaceApi? load(DynamicLibrary library) {
+    const attach = 'arns_attach_iosurface';
+    const detach = 'arns_detach_iosurface';
+    const present = 'arns_present';
+    if (![attach, detach, present].every(library.providesSymbol)) return null;
+    return _RnscripterSurfaceApi(
+      library.lookupFunction<
+        Int32 Function(Pointer<Void>, Pointer<Void>, Uint32, Uint32),
+        int Function(Pointer<Void>, Pointer<Void>, int, int)
+      >(attach),
+      library.lookupFunction<
+        Void Function(Pointer<Void>),
+        void Function(Pointer<Void>)
+      >(detach),
+      library.lookupFunction<
+        Int32 Function(Pointer<Void>),
+        int Function(Pointer<Void>)
+      >(present),
+    );
+  }
+
+  final int Function(Pointer<Void>, Pointer<Void>, int, int) attach;
+  final void Function(Pointer<Void>) detach;
+  final int Function(Pointer<Void>) present;
 }

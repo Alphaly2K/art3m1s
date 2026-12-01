@@ -585,9 +585,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
     // 移动端和 macOS native/ANGLE 把 core 的最终输出提交给 Flutter 外部纹理。
     // macOS CGL 保留原 RGBA 回读路径，旧 core/旧宿主也会自动回退。
-    if (widget.engine != GameEngineKind.renpy &&
-        widget.engine != GameEngineKind.rnscripter &&
-        (_bridge is AsyncTextureRuntime ||
+    final wantsSharedTexture = switch (_bridge) {
+      RenpyEngineRuntime() => false,
+      RnscripterEngineRuntime runtime => runtime.supportsSharedTexture,
+      _ =>
+        _bridge is AsyncTextureRuntime ||
             Platform.isAndroid ||
             Platform.isIOS ||
             (Platform.isMacOS &&
@@ -595,7 +597,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                     _useAnime4k ||
                     widget.engine == GameEngineKind.siglus ||
                     widget.engine == GameEngineKind.sena ||
-                    widget.engine == GameEngineKind.katze)))) {
+                    widget.engine == GameEngineKind.katze)),
+    };
+    if (wantsSharedTexture) {
       _sharedTextureRequested = true;
       if (widget.sessionState.isRunning) await _syncSharedTextureExtent();
     } else {
