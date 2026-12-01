@@ -112,7 +112,7 @@ class Bridge:
         self.suspended = False
         self.events = deque()
         self.commands = deque()
-        self.commands_lock = threading.Lock()
+        self.commands_ready = threading.Condition()
         self.wake_event = None
         self.ready = threading.Event()
         self.translate = translate
@@ -178,8 +178,17 @@ class Bridge:
                     if self.events:
                         interface.last_event = self.events.popleft()
                         return interface.last_event
-                with self.commands_lock:
+                with self.commands_ready:
+                    if self.suspended and not self.commands:
+                        self.commands_ready.wait(timeout=0.1)
                     command = self.commands.popleft() if self.commands else None
+                if self.suspended:
+                    # Keep pumping SDL for display resets while the game is paused.
+                    reset_event = getattr(pygame, 'RENDERDEVICERESET', None)
+                    for event in pygame.event.get():
+                        if event.type == reset_event:
+                            interface.gl_context_objects_lost = True
+                            interface.display_reset = True
                 if command is not None:
                     try:
                         self.handle(interface, command)
@@ -187,14 +196,10 @@ class Bridge:
                         pass
                     continue
 
-                event = (original_wait if self.suspended else read)(interface)
-                if event.type == self.wake_event:
-                    continue
                 if not self.suspended:
-                    return event
-                if event.type == getattr(pygame, 'RENDERDEVICERESET', None):
-                    interface.gl_context_objects_lost = True
-                    interface.display_reset = True
+                    event = read(interface)
+                    if event.type != self.wake_event:
+                        return event
 
         def wait(interface):
             return read_engine_event(interface, original_wait)
@@ -341,15 +346,15 @@ class Bridge:
         self.queue_command({'type': 'quit'})
 
     def queue_command(self, command):
-        # Ren'Py can drain SDL's queue on a display change. Use SDL only to wake it.
-        with self.commands_lock:
+        kind = command.get('type')
+        with self.commands_ready:
             wake = not self.commands
             self.commands.append(command)
-        kind = command.get('type')
-        if kind == 'quit' or kind == 'suspend':
-            with self.translation_condition:
-                self.translation_interrupted = kind == 'quit' or command.get('suspended') is True
-                self.translation_condition.notify()
+            if kind == 'quit' or kind == 'suspend':
+                with self.translation_condition:
+                    self.translation_interrupted = kind == 'quit' or command.get('suspended') is True
+                    self.translation_condition.notify()
+            self.commands_ready.notify()
         if wake and self.ready.is_set():
             self.pygame.event.post(self.pygame.event.Event(self.wake_event))
 

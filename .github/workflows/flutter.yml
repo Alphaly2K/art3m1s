@@ -61,6 +61,8 @@ jobs:
         run: flutter pub get
       - name: Analyze Flutter Host
         run: flutter analyze --no-pub
+      - name: Test Ren’Py bridge
+        run: python3 -B -m unittest discover -s test/python
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Build PFS library for Flutter tests
