@@ -334,7 +334,8 @@ class Bridge:
                         ident = command.get('id')
                         text = command.get('text')
                         with self.translation_condition:
-                            if isinstance(ident, int) and ident in self.translation_pending:
+                            if (not self.translation_interrupted
+                                    and isinstance(ident, int) and ident in self.translation_pending):
                                 self.translation_replies[ident] = text if isinstance(text, str) else None
                                 self.translation_condition.notify()
                         continue

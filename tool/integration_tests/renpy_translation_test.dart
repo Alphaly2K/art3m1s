@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:art3m1s/engine/backends/renpy/renpy_engine_runtime.dart';
+import 'package:art3m1s/engine/engine_runtime.dart';
 import 'package:art3m1s/models/translation_settings.dart';
 import 'package:art3m1s/services/logger.dart';
 import 'package:art3m1s/services/text_translation_service.dart';
@@ -44,6 +45,23 @@ label start:
     $ renpy.pause(hard=True)
 ''';
 
+const _otherGame = r'''
+define config.screen_width = 320
+define config.screen_height = 180
+define config.save_directory = None
+init python:
+    import os
+    def record(text):
+        with open(os.path.join(config.basedir, 'events.txt'), 'a', encoding='utf-8') as output:
+            output.write(text + '\n')
+screen say(who, what):
+    on 'show' action Function(record, 'say ' + what)
+    text what id 'what'
+label start:
+    'Awaiting pause.'
+    $ renpy.pause(hard=True)
+''';
+
 class _RenpyTestBinding extends AutomatedTestWidgetsFlutterBinding {
   @override
   bool get overrideHttpClient => false;
@@ -77,33 +95,48 @@ void main() {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
       final delayedRequests = {
-        'Awaiting pause.': Completer<void>(),
-        'Awaiting quit.': Completer<void>(),
+        for (final source in ['Awaiting pause.', 'Awaiting quit.'])
+          source: Completer<({HttpResponse response, int id})>(),
       };
+      Future<void> respond(
+        HttpResponse response,
+        List<Map<String, Object?>> translations,
+      ) async {
+        response.headers.contentType = ContentType.json;
+        response.write(
+          jsonEncode({
+            'output_text': jsonEncode({'translations': translations}),
+          }),
+        );
+        await response.close();
+      }
+
       server.listen((request) async {
         final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
         final input = jsonDecode(body['input'] as String) as Map;
         final segments = (input['segments'] as List).cast<Map>();
+        if (request.uri.path == '/other/responses') {
+          await respond(request.response, [
+            for (final segment in segments)
+              {'id': segment['id'], 'translation': '另一局的译文'},
+          ]);
+          return;
+        }
         for (final segment in segments) {
           final delayed = delayedRequests[segment['text']];
-          if (delayed != null) {
-            delayed.complete();
+          if (delayed != null && !delayed.isCompleted) {
+            delayed.complete((
+              response: request.response,
+              id: segment['id'] as int,
+            ));
             return;
           }
         }
-        request.response.headers.contentType = ContentType.json;
-        request.response.write(
-          jsonEncode({
-            'output_text': jsonEncode({
-              'translations': [
-                for (final segment in segments)
-                  if (segment['text'] == 'Second choice')
-                    {'id': segment['id'], 'translation': '第二个选项'},
-              ],
-            }),
-          }),
-        );
-        await request.response.close();
+        await respond(request.response, [
+          for (final segment in segments)
+            if (segment['text'] == 'Second choice')
+              {'id': segment['id'], 'translation': '第二个选项'},
+        ]);
       });
       final runtime = RenpyEngineRuntime();
       addTearDown(runtime.close);
@@ -125,23 +158,58 @@ void main() {
         platform: 'TEST',
       );
       expect(await runtime.loadProjectBytes(Uint8List(0)), isTrue);
-      final journal = File.fromUri(root.uri.resolve('events.txt'));
-      List<String> events() =>
-          journal.existsSync() ? journal.readAsLinesSync() : const [];
-      Future<void> waitFor(String event) async {
+      final otherRoot = Directory.fromUri(root.uri.resolve('other/'));
+      File.fromUri(otherRoot.uri.resolve('game/script.rpy'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync(_otherGame);
+      Future<RenpyEngineRuntime> startOther() async {
+        final other = RenpyEngineRuntime();
+        addTearDown(other.close);
+        other.configureTranslation(
+          await TextTranslationService.create(
+            settings: TranslationSettings(
+              mode: TranslationMode.online,
+              endpoint: 'http://127.0.0.1:${server.port}/other/responses',
+              model: 'fixture',
+            ),
+            patchPath: '',
+            cacheFile: File.fromUri(otherRoot.uri.resolve('cache.pb')),
+          ),
+        );
+        await other.prepareProject(
+          projectPath: otherRoot.path,
+          isArchive: false,
+          environmentPatchEnabled: false,
+          platform: 'TEST',
+        );
+        expect(await other.loadProjectBytes(Uint8List(0)), isTrue);
+        return other;
+      }
+
+      List<String> events(Directory project) {
+        final journal = File.fromUri(project.uri.resolve('events.txt'));
+        return journal.existsSync() ? journal.readAsLinesSync() : const [];
+      }
+
+      Future<void> waitFor(
+        String event, {
+        RenpyEngineRuntime? active,
+        Directory? project,
+      }) async {
+        final game = project ?? root;
         final timer = Stopwatch()..start();
-        while (!events().contains(event) &&
+        while (!events(game).contains(event) &&
             timer.elapsed < const Duration(seconds: 6)) {
-          runtime.advanceAndRender(16);
+          (active ?? runtime).advanceAndRender(16);
           await Future<void>.delayed(const Duration(milliseconds: 30));
         }
         expect(
-          events(),
+          events(game),
           contains(event),
           reason: [
             for (final file in ['log.txt', 'traceback.txt'])
-              if (File.fromUri(root.uri.resolve(file)).existsSync())
-                File.fromUri(root.uri.resolve(file)).readAsStringSync(),
+              if (File.fromUri(game.uri.resolve(file)).existsSync())
+                File.fromUri(game.uri.resolve(file)).readAsStringSync(),
             for (final entry in Log.entries) entry.message,
           ].join('\n'),
         );
@@ -159,15 +227,21 @@ void main() {
       pressKey(50);
       await waitFor('second');
       await waitFor('say Stay {w=0.1} here.');
-      expect(events(), isNot(contains('first')));
+      expect(events(root), isNot(contains('first')));
 
       await Future<void>.delayed(const Duration(milliseconds: 200));
       pressKey(13);
-      await delayedRequests['Awaiting pause.']!.future.timeout(
+      final late = await delayedRequests['Awaiting pause.']!.future.timeout(
         const Duration(seconds: 6),
       );
-      runtime.setHostSuspended(true);
-      runtime.setHostSuspended(false);
+      await runtime.setSessionState(EngineSessionState.suspended);
+      final other = await startOther();
+      await waitFor('say 另一局的译文', active: other, project: otherRoot);
+      await respond(late.response, [
+        {'id': late.id, 'translation': '上一局的晚到译文'},
+      ]);
+      await other.close();
+      await runtime.setSessionState(EngineSessionState.active);
       final resume = Stopwatch()..start();
       while (!runtime.feedText(' ') &&
           resume.elapsed < const Duration(seconds: 2)) {
@@ -181,7 +255,12 @@ void main() {
         const Duration(seconds: 6),
       );
       await runtime.close();
-      expect(events(), contains('quit'));
+      expect(events(root), contains('quit'));
+      expect(events(root), isNot(contains('say 上一局的晚到译文')));
+      expect(events(otherRoot), ['say 另一局的译文']);
+      File.fromUri(otherRoot.uri.resolve('events.txt')).deleteSync();
+      final restarted = await startOther();
+      await waitFor('say 另一局的译文', active: restarted, project: otherRoot);
     },
   );
 }
