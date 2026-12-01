@@ -9,6 +9,7 @@ import 'package:art3m1s/screens/player_screen.dart';
 import 'package:art3m1s/services/logger.dart';
 import 'package:art3m1s/shell/ps5_shell.dart';
 import 'package:art3m1s/widgets/ps5_player_menu.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,17 +22,28 @@ define config.screen_height = 180
 define config.save_directory = None
 init python:
     import os
+    from pygame import KEYDOWN, KEYUP, K_b, MOUSEBUTTONDOWN, MOUSEBUTTONUP
     def record(event):
         with open(os.path.join(config.basedir, 'events.txt'), 'a') as output:
             output.write(event + '\n')
     def tick():
         record('tick')
+        record('skipping' if renpy.is_skipping() else 'not skipping')
         position = renpy.music.get_pos(channel='music')
         if position is not None and position >= 0:
             record('audio ' + str(round(position * 1000)))
     config.periodic_callbacks.append(tick)
     config.quit_callbacks.append(lambda: record('quit'))
+    class InputProbe(renpy.Displayable):
+        def render(self, width, height, st, at):
+            return renpy.Render(320, 180)
+        def event(self, event, x, y, st):
+            if event.type in (KEYDOWN, KEYUP) and event.key == K_b:
+                record('b down' if event.type == KEYDOWN else 'b up')
+            if event.type in (MOUSEBUTTONDOWN, MOUSEBUTTONUP) and event.button == 1:
+                record('mouse down' if event.type == MOUSEBUTTONDOWN else 'mouse up')
 screen probe():
+    add InputProbe()
     key 'K_a' action Function(record, 'key')
 label start:
     $ record('start')
@@ -166,6 +178,42 @@ void main() {
       await tester.pump();
     }
 
+    final gameImage = find
+        .descendant(
+          of: find.byType(PlayerScreen),
+          matching: find.byType(RawImage),
+        )
+        .first;
+
+    Future<TestGesture> holdControls(GameEntry entry) async {
+      final mouseDowns = read(entry, 'mouse down');
+      final keyDowns = read(entry, 'b down');
+      final skipTicks = read(entry, 'skipping');
+      final pointer = await tester.startGesture(
+        tester.getCenter(gameImage),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyB);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await until(
+        () =>
+            read(entry, 'mouse down') == mouseDowns + 1 &&
+            read(entry, 'b down') == keyDowns + 1 &&
+            read(entry, 'skipping') > skipTicks,
+        '${entry.id} received the held controls and began skipping',
+      );
+      return pointer;
+    }
+
+    Future<void> inputBarrier(GameEntry entry) async {
+      final presses = read(entry, 'key');
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await until(
+        () => read(entry, 'key') == presses + 1,
+        '${entry.id} accepts new input',
+      );
+    }
+
     Future<({int count, int position})> expectPaused(GameEntry entry) async {
       await passTime(200);
       final ticks = read(entry, 'tick');
@@ -210,8 +258,7 @@ void main() {
             .any((element) => (element.widget as RawImage).image != null),
         'first game frame',
       );
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
-      await until(() => read(one, 'key') == 1, 'first game key');
+      await inputBarrier(one);
 
       await menu();
       expect(find.byType(Ps5PlayerMenu), findsOneWidget);
@@ -226,13 +273,21 @@ void main() {
       await until(() => isPlaying(two), 'second Ren’Py session startup');
       final onePaused = await expectPaused(one);
 
+      final heldBeforeSwitch = await holdControls(two);
+      final idleBeforeSwitch = read(two, 'not skipping');
       activate(one);
       await tester.pump();
       final twoPaused = await expectPaused(two);
+      expect(
+        read(two, 'mouse up'),
+        0,
+        reason: 'switching games must not send mouse-up',
+      );
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyB);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await expectAudioResumed(one, onePaused);
       expect(read(one, 'start'), 1);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
-      await until(() => read(one, 'key') == 2, 'resumed session key');
+      await inputBarrier(one);
 
       await menu();
       binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -248,6 +303,48 @@ void main() {
       await expectAudioResumed(two, twoPaused);
       expect(read(two, 'start'), 1);
       await expectPaused(one);
+      expect(read(two, 'not skipping'), greaterThan(idleBeforeSwitch));
+      await heldBeforeSwitch.moveBy(const Offset(8, 0));
+      await heldBeforeSwitch.up();
+      await inputBarrier(two);
+      expect(read(one, 'b up'), 0);
+      expect(
+        read(two, 'mouse down'),
+        1,
+        reason: 'resuming must not re-press the held mouse',
+      );
+      expect(read(two, 'mouse up'), 0);
+      expect(read(two, 'b up'), 0);
+
+      final heldBeforeBlur = await holdControls(two);
+      final idleBeforeBlur = read(two, 'not skipping');
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      final blurred = await expectPaused(two);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await expectAudioResumed(two, blurred);
+      expect(read(two, 'not skipping'), greaterThan(idleBeforeBlur));
+      await heldBeforeBlur.moveBy(const Offset(8, 0));
+      await heldBeforeBlur.up();
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyB);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyB);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await inputBarrier(two);
+      expect(read(two, 'mouse down'), 2);
+      expect(read(two, 'mouse up'), 0);
+      expect(read(two, 'b down'), 2);
+      expect(read(two, 'b up'), 0);
+
+      final freshPointer = await tester.startGesture(
+        tester.getCenter(gameImage),
+        kind: PointerDeviceKind.mouse,
+      );
+      await freshPointer.up();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+      await until(
+        () => read(two, 'mouse up') == 1 && read(two, 'b up') == 1,
+        'new mouse and key presses include their releases after resuming',
+      );
     } finally {
       await binding.handleRequestAppExit();
       await tester.pumpWidget(const SizedBox());

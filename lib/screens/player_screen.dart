@@ -138,6 +138,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   int _stageH = 720;
   final FocusNode _gameFocusNode = FocusNode(debugLabel: 'game-input');
   final Set<int> _mouseButtonsDown = <int>{};
+  final Set<int> _renpyCancelledButtons = {};
+  final Set<PhysicalKeyboardKey> _renpyHeldKeys = {};
   final Set<int> _activePointers = {};
 
   /// 各活动指针的最近位置（双指手势中点计算用）。
@@ -261,7 +263,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.sessionState == widget.sessionState) return;
     _sessionReadyToRun = false;
-    _releasePointerButtons();
+    _releasePointerButtons(suspending: true);
     _endTouchpadDrag();
     if (!widget.sessionState.isRunning) {
       unawaited(_releaseEngineWindow());
@@ -829,17 +831,23 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
   }
 
+  bool get _canRunGame =>
+      !_closing &&
+      _appActive &&
+      !_windowMinimized &&
+      _sessionReadyToRun &&
+      !_ps5MenuOpen &&
+      !_bridge.media.isFullscreenVideoBlocking;
+
   void _syncGameTicker() {
-    final canRun =
-        !_closing &&
-        _appActive &&
-        !_windowMinimized &&
-        _sessionReadyToRun &&
-        !_ps5MenuOpen &&
-        !_bridge.media.isFullscreenVideoBlocking;
+    final canRun = _canRunGame;
     if (_bridge case final RenpyEngineRuntime runtime) {
       runtime.setHostSuspended(!canRun);
-      if (!canRun) _wheelInput.clear();
+      if (!canRun) {
+        _wheelInput.clear();
+        _renpyHeldKeys.clear();
+        _releasePointerButtons(suspending: true);
+      }
     }
     if (canRun && _gameLoopStarted) {
       if (_gameTicker.isActive) return;
@@ -1168,7 +1176,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   void _setPs5MenuOpen(bool open) {
     if (_ps5MenuOpen == open || _closing) return;
     _endTouchpadDrag();
-    _releasePointerButtons();
+    _releasePointerButtons(suspending: true);
     if (open) {
       _gameFocusNode.unfocus();
       _keyboardNode.unfocus();
@@ -1647,7 +1655,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               _gameFocusNode.requestFocus();
               if (!_twoFingerPointerRouting) {
                 _feedPointerPosition(event, ox, oy, scale);
-                _syncPointerButtons(event.buttons);
+                _syncPointerButtons(event.buttons, newPress: true);
               }
               _feedTouch(event, 0, ox, oy, scale);
             },
@@ -1931,12 +1939,24 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _bridge.feedForwardedKey(vk, false);
   }
 
-  void _syncPointerButtons(int buttons) {
+  void _syncPointerButtons(int buttons, {bool newPress = false}) {
     final pressed = <int>{
       if ((buttons & kPrimaryMouseButton) != 0) 1,
       if ((buttons & kSecondaryMouseButton) != 0) 2,
       if ((buttons & kMiddleMouseButton) != 0) 3,
     };
+    if (_bridge is RenpyEngineRuntime) {
+      if (newPress) {
+        _renpyCancelledButtons.clear();
+      } else {
+        _renpyCancelledButtons.retainAll(pressed);
+      }
+      if (!_canRunGame) {
+        _renpyCancelledButtons.addAll(pressed);
+        return;
+      }
+      pressed.removeAll(_renpyCancelledButtons);
+    }
     for (final button in pressed.difference(_mouseButtonsDown)) {
       _bridge.feedMouseButton(button, true);
     }
@@ -1948,9 +1968,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       ..addAll(pressed);
   }
 
-  void _releasePointerButtons() {
-    for (final button in _mouseButtonsDown.toList()) {
-      _bridge.feedMouseButton(button, false);
+  void _releasePointerButtons({bool suspending = false}) {
+    if (suspending && _bridge is RenpyEngineRuntime) {
+      // Ren’Py cancels the held buttons as part of suspension.
+      _renpyCancelledButtons.addAll(_mouseButtonsDown);
+    } else {
+      for (final button in _mouseButtonsDown) {
+        _bridge.feedMouseButton(button, false);
+      }
     }
     _mouseButtonsDown.clear();
   }
@@ -1978,6 +2003,18 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     if (widget.ps5BigScreen && _ps5MenuOpen) {
       // 交给 Ps5PlayerRouteGuard 统一处理，避免子节点和路由守卫重复切换。
       return KeyEventResult.ignored;
+    }
+
+    if (_bridge is RenpyEngineRuntime) {
+      if (!_canRunGame) return KeyEventResult.ignored;
+      final key = event.physicalKey;
+      if (event is KeyDownEvent) {
+        _renpyHeldKeys.add(key);
+      } else if (event is KeyUpEvent) {
+        if (!_renpyHeldKeys.remove(key)) return KeyEventResult.handled;
+      } else if (event is KeyRepeatEvent && !_renpyHeldKeys.contains(key)) {
+        return KeyEventResult.handled;
+      }
     }
 
     final vk =
