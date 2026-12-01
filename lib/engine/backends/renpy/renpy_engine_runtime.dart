@@ -343,12 +343,19 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       }
       return;
     }
+    // A child can keep playing until it processes quit. A suspended child
+    // already has a pause barrier until it acknowledges or exits.
+    final playbackEnded = _sentSuspended
+        ? null
+        : process.exitCode.then<void>((_) {});
+    if (playbackEnded != null) _playbackBarriers.add(playbackEnded);
     try {
       await process.exitCode.timeout(const Duration(seconds: 2));
     } on TimeoutException {
       process.kill();
       await _waitForExit(process);
     } finally {
+      _playbackBarriers.remove(playbackEnded);
       await _removeTemporary();
     }
   }

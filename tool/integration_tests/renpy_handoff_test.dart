@@ -31,7 +31,11 @@ while IFS= read -r command; do
             printf '%s\n' resumed >> "$3/events"
             if [ -e "$3/hold-first-frame" ] && [ -e "$3/unblock-startup" ]; then frame; fi
             ;;
-        *'"type":"quit"'*) exit 0 ;;
+        *'"type":"quit"'*)
+            printf '%s\n' quitting >> "$3/events"
+            while [ -e "$3/hold-quit" ]; do sleep 0.02; done
+            exit 0
+            ;;
     esac
 done
 ''';
@@ -85,6 +89,26 @@ void main() {
       if (hold.existsSync()) hold.deleteSync();
     }
   }, skip: !Platform.isMacOS && !Platform.isLinux);
+  test('Ren’Py waits for a closing active child before starting', () async {
+    final (:root, :prepare, :events, :until, :started) = await _fixture();
+    final outgoing = await prepare('a');
+    final incoming = await prepare('b');
+    expect(await outgoing.loadProjectBytes(Uint8List(0)), isTrue);
+    final hold = File.fromUri(root.uri.resolve('a/hold-quit'))..createSync();
+    final closing = outgoing.close();
+    final loading = incoming.loadProjectBytes(Uint8List(0));
+    try {
+      await until(() => events('a').contains('quitting'));
+      await Future<void>.delayed(const Duration(milliseconds: 160));
+      expect(started('b'), isFalse);
+    } finally {
+      hold.deleteSync();
+      await closing;
+      await loading;
+    }
+    expect(await loading, isTrue);
+  }, skip: !Platform.isMacOS && !Platform.isLinux);
+
   test('A slow Ren’Py lookup does not delay the selected game', () async {
     final fixture = await _fixture();
     final first = await fixture.prepare('a');
