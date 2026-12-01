@@ -89,6 +89,76 @@ class RenpyBridgeTest(unittest.TestCase):
         self.assertEqual(output.getvalue(), module.HEADER.pack(b'RNS1', 0, 0)
                          + module.HEADER.pack(b'RNR1', 0, 0))
 
+    def test_resume_defers_capture_until_the_reset_display_is_redrawn(self):
+        module = load_bridge()
+        periodic, redraw, timeout, reset = range(1, 5)
+
+        class Interface:
+            timeout_time = None
+            display_reset = False
+            gl_context_objects_lost = False
+            surftree = object()
+            draw_screen = Mock()
+            event_wait = Mock(side_effect=AssertionError('Unexpected SDL wait'))
+            event_poll = Mock(side_effect=AssertionError('Unexpected SDL poll'))
+
+        interface = Interface()
+        surface = Mock()
+
+        def screenshot(surftree):
+            if interface.display_reset:
+                raise AssertionError('Screenshot attempted before renderer reset')
+            return surface
+
+        draw = SimpleNamespace(screenshot=Mock(side_effect=screenshot))
+        pygame = SimpleNamespace(
+            display=SimpleNamespace(set_mode=Mock()),
+            mouse=SimpleNamespace(get_pos=Mock()),
+            event=SimpleNamespace(
+                Event=lambda kind: SimpleNamespace(type=kind),
+                clear=Mock(),
+                get=Mock(return_value=[SimpleNamespace(type=reset)]),
+            ),
+            time=SimpleNamespace(set_timer=Mock()),
+            key=SimpleNamespace(get_mods=lambda: 0, set_mods=Mock()),
+            KMOD_NUM=1,
+            KMOD_CAPS=2,
+            RENDERDEVICERESET=reset,
+        )
+        core = SimpleNamespace(
+            Interface=Interface, time=time, PERIODIC=periodic, REDRAW=redraw,
+            TIMEEVENT=timeout, PERIODIC_INTERVAL=50,
+        )
+        audio = Mock(lock=threading.RLock(), all_channels=[])
+        renpy = SimpleNamespace(
+            display=SimpleNamespace(core=core, draw=draw), audio=SimpleNamespace(audio=audio)
+        )
+        output = io.BytesIO()
+        bridge = module.Bridge(renpy, pygame, output)
+        with patch.object(module, 'hide_window_function'), patch.object(threading.Thread, 'start'):
+            bridge.install()
+        bridge.handle(interface, {'type': 'suspend', 'suspended': True})
+        bridge.handle(interface, {'type': 'frame'})
+        bridge.queue_command({'type': 'suspend', 'suspended': False})
+
+        self.assertEqual(interface.event_poll().type, redraw)
+        self.assertTrue(interface.display_reset)
+        self.assertTrue(interface.gl_context_objects_lost)
+        draw.screenshot.assert_not_called()
+
+        interface.display_reset = False
+        interface.gl_context_objects_lost = False
+        rgba = b'\x11\x22\x33\xff'
+        with patch.object(module, 'rgba_pixels', return_value=(1, 1, rgba)):
+            bridge.capture(interface)
+            draw.screenshot.assert_not_called()
+            bridge.draw_revision += 1
+            bridge.capture(interface)
+        draw.screenshot.assert_called_once_with(interface.surftree)
+        self.assertEqual(output.getvalue(), module.HEADER.pack(b'RNS1', 0, 0)
+                         + module.HEADER.pack(b'RNR1', 0, 0)
+                         + module.HEADER.pack(b'RNP1', 1, 1) + rgba)
+
     def test_resume_after_losing_sdl_wake(self):
         module = load_bridge()
         no_event, periodic, redraw, time_event, wake = range(5)

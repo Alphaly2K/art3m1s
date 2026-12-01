@@ -312,6 +312,10 @@ class Bridge:
         return [replace(text) for text in originals]
 
     def capture(self, interface):
+        if getattr(interface, 'display_reset', False):
+            # The previous draw belongs to the renderer that is being replaced.
+            self.last_capture_revision = self.draw_revision
+            return
         if (not self.frame_requested or interface.surftree is None
                 or self.last_capture_revision == self.draw_revision):
             return
