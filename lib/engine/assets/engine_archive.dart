@@ -22,6 +22,7 @@ class EngineArchive {
       GameEngineKind.krkr => Future<List<String>>.value(const <String>[]),
       GameEngineKind.siglus ||
       GameEngineKind.sena ||
+      GameEngineKind.renpy ||
       GameEngineKind.katze => Future<List<String>>.value(const <String>[]),
     };
   }
@@ -40,6 +41,7 @@ class EngineArchive {
       GameEngineKind.krkr => Future<Uint8List?>.value(),
       GameEngineKind.siglus ||
       GameEngineKind.sena ||
+      GameEngineKind.renpy ||
       GameEngineKind.katze => Future<Uint8List?>.value(),
     };
   }

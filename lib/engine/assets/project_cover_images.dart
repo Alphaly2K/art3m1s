@@ -10,6 +10,7 @@ import '../backends/artemis/pfs_bridge.dart';
 import '../backends/artemis/project_charset.dart';
 import '../backends/artemis/project_vfs.dart';
 import '../shared/native_library.dart';
+import '../backends/renpy/renpy_installation.dart';
 import '../../models/game_engine.dart';
 
 part 'project_cover_archives.dart';
@@ -176,7 +177,7 @@ Future<CoverImageCatalog> _scan(ProjectCoverImages source) async {
     GameEngineKind.krkr => RegExp(r'\.xp3$'),
     GameEngineKind.katze => RegExp(r'\.int$'),
     GameEngineKind.rfvp => RegExp(r'\.bin$'),
-    GameEngineKind.siglus => RegExp(r'(?!)'),
+    GameEngineKind.siglus || GameEngineKind.renpy => RegExp(r'(?!)'),
   };
   if (isArchive && source.engine != GameEngineKind.art3m1s) {
     archives.add(input.path);
@@ -186,7 +187,14 @@ Future<CoverImageCatalog> _scan(ProjectCoverImages source) async {
             input.path,
           ).toLowerCase().replaceFirst(RegExp(r'\.\d{3}$'), '')
         : null;
-    await for (final entity in root.list(
+    final searchRoot = source.engine == GameEngineKind.renpy
+        ? RenpyInstallation.find(
+                root,
+                await root.list(followLinks: false).toList(),
+              )?.assets ??
+              root
+        : root;
+    await for (final entity in searchRoot.list(
       recursive: !isArchive,
       followLinks: false,
     )) {
@@ -241,7 +249,7 @@ Future<CoverImageCatalog> _scan(ProjectCoverImages source) async {
         GameEngineKind.krkr => _xp3Images(archive, displayName),
         GameEngineKind.katze => _katzeImages(archive, displayName),
         GameEngineKind.rfvp => _rfvpImages(archive, displayName),
-        GameEngineKind.siglus => null,
+        GameEngineKind.siglus || GameEngineKind.renpy => null,
       };
       if (entries == null) {
         skipped.add(displayName);

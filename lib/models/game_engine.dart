@@ -5,7 +5,8 @@ enum GameEngineKind {
   krkr('krkr', 'Kirikiri'),
   siglus('siglus', 'Siglus'),
   sena('sena', 'Sena / Softpal'),
-  katze('katze', 'CatSystem2');
+  katze('katze', 'CatSystem2'),
+  renpy('renpy', 'Ren’Py');
 
   const GameEngineKind(this.id, this.label);
 
@@ -22,6 +23,7 @@ enum GameEngineKind {
       'siglus' => GameEngineKind.siglus,
       'sena' || 'softpal' => GameEngineKind.sena,
       'katze' => GameEngineKind.katze,
+      'renpy' => GameEngineKind.renpy,
       _ => GameEngineKind.art3m1s,
     };
   }
@@ -73,6 +75,11 @@ enum GameEngineKind {
       GameSettingField.katzeScriptEncoding,
       GameSettingField.translationEnabled,
       GameSettingField.translationPatchPath,
+    },
+    GameEngineKind.renpy => const {
+      GameSettingField.displayName,
+      GameSettingField.cover,
+      GameSettingField.vndbId,
     },
   };
 

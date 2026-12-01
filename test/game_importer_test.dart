@@ -74,6 +74,58 @@ void main() {
     expect(GameImporter.detectDirectoryEngine(root.path), GameEngineKind.rfvp);
   });
 
+  test('Ren’Py detects nested project scripts and keeps the selected root', () {
+    final root = Directory.systemTemp.createTempSync('art3m1s_renpy_');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final project = Directory.fromUri(root.uri.resolve('Project Name/'));
+    final scripts = Directory.fromUri(project.uri.resolve('game/scripts/'))
+      ..createSync(recursive: true);
+    File.fromUri(scripts.uri.resolve('scene.txt')).writeAsStringSync('data');
+    expect(GameImporter.discoverUnpackedProjects(root.path), isEmpty);
+    File.fromUri(
+      scripts.uri.resolve('scene.rpy'),
+    ).writeAsStringSync('label start:');
+
+    final discovered = GameImporter.discoverUnpackedProjects(root.path);
+    expect(discovered, hasLength(1));
+    expect(
+      GameImporter.isSameLibraryPath(discovered.single, project.path),
+      isTrue,
+    );
+    expect(
+      GameImporter.detectDirectoryEngine(
+        '${project.path}${Platform.pathSeparator}',
+      ),
+      GameEngineKind.renpy,
+    );
+    expect(GameEngineKind.fromId('renpy'), GameEngineKind.renpy);
+  });
+
+  test('Ren’Py app imports keep the bundle as one library entry', () {
+    final root = Directory.systemTemp.createTempSync('art3m1s_renpy_app_');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final app = Directory.fromUri(root.uri.resolve('Story.app/'));
+    Directory.fromUri(
+      app.uri.resolve('Contents/Resources/autorun/game/'),
+    ).createSync(recursive: true);
+    File.fromUri(
+      app.uri.resolve('Contents/Info.plist'),
+    ).writeAsStringSync('<plist/>');
+    File.fromUri(
+      app.uri.resolve('Contents/Resources/autorun/game/archive.rpa'),
+    ).writeAsBytesSync([0]);
+
+    final discovered = GameImporter.probeGameFolder(root.path).projects;
+    expect(discovered, hasLength(1));
+    expect(GameImporter.isSameLibraryPath(discovered.single, app.path), isTrue);
+    expect(
+      GameImporter.detectDirectoryEngine(
+        '${app.path}${Platform.pathSeparator}',
+      ),
+      GameEngineKind.renpy,
+    );
+  });
+
   test('Siglus needs both root markers and preserves Artemis priority', () {
     final root = Directory.systemTemp.createTempSync('art3m1s_siglus_');
     addTearDown(() => root.deleteSync(recursive: true));

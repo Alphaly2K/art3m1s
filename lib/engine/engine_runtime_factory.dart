@@ -65,6 +65,9 @@ class EngineRuntimeFactory {
       GameEngineKind.siglus => SiglusEngineRuntime(
         onDialogRequested: onDialogRequested,
       ),
+      GameEngineKind.renpy => throw StateError(
+        'Ren’Py opens a separate window',
+      ),
       GameEngineKind.sena => SenaEngineRuntime(),
       GameEngineKind.katze => KatzeEngineRuntime(
         onWindowAction: onWindowAction,
@@ -104,6 +107,7 @@ class EngineRuntimeFactory {
         return null;
       case GameEngineKind.sena:
       case GameEngineKind.katze:
+      case GameEngineKind.renpy:
         return null;
     }
   }

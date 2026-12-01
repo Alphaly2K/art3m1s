@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../engine/backends/renpy/renpy_installation.dart';
 import '../engine/backends/siglus/core_siglus_api.dart';
 import '../engine/shared/native_library.dart';
 import '../models/game_engine.dart';
@@ -124,7 +125,8 @@ class GameImporter {
         for (final entity in current.listSync(followLinks: false)) {
           if (entity is File && _isBasePfsPath(entity.path)) {
             paths.add(entity.path);
-          } else if (entity is Directory) {
+          } else if (entity is Directory &&
+              !RenpyInstallation.isApplicationBundle(entity.path)) {
             visit(entity);
           }
         }
@@ -260,6 +262,11 @@ class GameImporter {
       var hasSiglus = false;
       try {
         final entries = dir.listSync(followLinks: false);
+        if (RenpyInstallation.find(dir, entries) != null) {
+          found.add(dir.path);
+          return;
+        }
+        if (RenpyInstallation.isApplicationBundle(dir.path)) return;
         hasSena = _hasSenaStartup(entries);
         hasSiglus = _hasSiglusProject(dir, entries);
         for (final entity in entries) {
@@ -338,6 +345,9 @@ class GameImporter {
     var hasSiglus = false;
     try {
       final entries = directory.listSync(followLinks: false);
+      if (RenpyInstallation.find(directory, entries) != null) {
+        return GameEngineKind.renpy;
+      }
       final files = entries.whereType<File>();
       if (files.any((file) => _isSystemIniName(_basename(file.path)))) {
         if (files.any((file) => _isBasePfsPath(file.path))) {
@@ -387,7 +397,9 @@ class GameImporter {
       return declaredEngine ?? GameEngineKind.art3m1s;
     }
     final detected = detectDirectoryEngine(path);
-    if (detected == GameEngineKind.siglus || detected == GameEngineKind.sena) {
+    if (detected == GameEngineKind.siglus ||
+        detected == GameEngineKind.sena ||
+        detected == GameEngineKind.renpy) {
       return detected;
     }
     return declaredEngine ?? detected;

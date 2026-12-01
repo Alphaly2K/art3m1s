@@ -325,6 +325,8 @@ class GameManifest {
   }
 
   static Future<GameEntry> loadEntrySettings(GameEntry entry) async {
+    // Keep settings for an external game in the library to preserve signed bundles.
+    if (entry.engine == GameEngineKind.renpy) return entry;
     final path =
         entry.manifestPath ?? manifestPathFor(entry.path, entry.source);
     final manifest = await loadForProject(

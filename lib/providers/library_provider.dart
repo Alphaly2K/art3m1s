@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../models/game_engine.dart';
 import '../models/game_entry.dart';
 import '../models/input_gate.dart';
 import '../services/game_importer.dart';
@@ -30,15 +31,17 @@ class LibraryNotifier extends StateNotifier<List<GameEntry>> {
   /// (Android 依赖「所有文件访问」授权,iOS 依赖 App 文件夹)。
   Future<void> add(GameEntry entry) async {
     var finalEntry = entry;
-    try {
-      final manifestPath = await GameManifest.writeForProject(
-        finalEntry.path,
-        finalEntry.source,
-        GameManifest.fromGameEntry(finalEntry),
-      );
-      finalEntry = finalEntry.copyWith(manifestPath: manifestPath);
-    } catch (e) {
-      Log.warn('[Library] 游戏 manifest 保存失败: $e');
+    if (entry.engine != GameEngineKind.renpy) {
+      try {
+        final manifestPath = await GameManifest.writeForProject(
+          entry.path,
+          entry.source,
+          GameManifest.fromGameEntry(entry),
+        );
+        finalEntry = entry.copyWith(manifestPath: manifestPath);
+      } catch (e) {
+        Log.warn('[Library] 游戏 manifest 保存失败: $e');
+      }
     }
     await _storage.addToLibrary(finalEntry);
     state = _storage.getLibrary();
@@ -96,17 +99,19 @@ class LibraryNotifier extends StateNotifier<List<GameEntry>> {
       krkrEntryXp3: krkrEntryXp3,
       katzeScriptEncoding: katzeScriptEncoding,
     );
-    try {
-      final manifestPath = await GameManifest.writeForProject(
-        updated.path,
-        updated.source,
-        GameManifest.fromGameEntry(updated),
-        manifestPath: updated.manifestPath,
-      );
-      lib[i] = updated.copyWith(manifestPath: manifestPath);
-    } catch (e) {
-      Log.warn('[Library] 游戏 manifest 保存失败: $e');
-      lib[i] = updated;
+    lib[i] = updated;
+    if (updated.engine != GameEngineKind.renpy) {
+      try {
+        final manifestPath = await GameManifest.writeForProject(
+          updated.path,
+          updated.source,
+          GameManifest.fromGameEntry(updated),
+          manifestPath: updated.manifestPath,
+        );
+        lib[i] = updated.copyWith(manifestPath: manifestPath);
+      } catch (e) {
+        Log.warn('[Library] 游戏 manifest 保存失败: $e');
+      }
     }
     await _storage.saveLibrary(lib);
     state = lib;

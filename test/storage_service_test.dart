@@ -1,7 +1,10 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:art3m1s/models/game_engine.dart';
 import 'package:art3m1s/models/game_entry.dart';
+import 'package:art3m1s/providers/library_provider.dart';
+import 'package:art3m1s/services/game_manifest.dart';
 import 'package:art3m1s/services/storage_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -39,4 +42,31 @@ void main() {
       expect(played.id, library.single.id);
     },
   );
+  test('Ren’Py library edits do not write into a game bundle', () async {
+    final root = Directory.systemTemp.createTempSync('art3m1s_renpy_library_');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final app = Directory.fromUri(root.uri.resolve('Story.app/'))..createSync();
+    await StorageService.ensureInitialized();
+    final library = LibraryNotifier(StorageService.instance);
+    addTearDown(library.dispose);
+    await library.add(
+      GameEntry(
+        id: 'renpy-entry',
+        name: 'Story',
+        path: app.path,
+        engine: GameEngineKind.renpy,
+        source: GameSource.directory,
+        addedAt: DateTime(2026),
+      ),
+    );
+    await library.update(app.path, displayName: 'Renamed Story');
+    expect(app.listSync(), isEmpty);
+    final saved = StorageService.instance.getLibrary().singleWhere(
+      (entry) => entry.id == 'renpy-entry',
+    );
+    expect(
+      (await GameManifest.loadEntrySettings(saved)).displayNameOrName,
+      'Renamed Story',
+    );
+  });
 }

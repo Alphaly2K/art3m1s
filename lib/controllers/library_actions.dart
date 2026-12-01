@@ -5,11 +5,13 @@ import 'dart:math';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../adaptive/dialogs.dart';
 import '../adaptive/feedback.dart';
 import '../adaptive/ps5_chrome.dart';
 import 'ps5_game_sessions.dart';
+import '../engine/backends/renpy/renpy_launcher.dart';
 import '../engine/engine_runtime_factory.dart';
 import '../models/game_engine.dart';
 import '../models/game_entry.dart';
@@ -414,8 +416,12 @@ class LibraryActions {
       .replaceAll(RegExp(r'\.pfs$', caseSensitive: false), '');
 
   String _directoryDisplayName(String path) {
-    final name = path.split(Platform.pathSeparator).last;
-    return name.isEmpty ? path : name;
+    final segments = Directory(path).uri.pathSegments;
+    final name = segments.lastWhere(
+      (part) => part.isNotEmpty,
+      orElse: () => path,
+    );
+    return name.replaceFirst(RegExp(r'\.app$', caseSensitive: false), '');
   }
 
   String _gameIdForPath(String path) {
@@ -593,6 +599,10 @@ class LibraryActions {
     // 或跨启动修改都能立即生效，不再依赖 GameEntry 的旧缓存。
     var configured = await GameManifest.loadEntrySettings(entry);
     if (!context.mounted) return;
+    if (configured.engine == GameEngineKind.renpy) {
+      await _launchRenpy(configured);
+      return;
+    }
     if (configured.engine == GameEngineKind.krkr) {
       final selected = await _chooseKrkrEntryXp3(
         configured.path,
@@ -644,6 +654,53 @@ class LibraryActions {
         ),
       ),
     );
+  }
+
+  Future<void> _launchRenpy(GameEntry entry) async {
+    const key = 'renpy_sdk_path';
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      if (!context.mounted) return;
+      try {
+        await RenpyLauncher.launch(
+          entry.path,
+          sdkPath: preferences.getString(key),
+        );
+      } on RenpySdkRequired catch (error) {
+        if (!context.mounted) return;
+        final configure = await showAdaptiveConfirm(
+          context,
+          title: 'Ren’Py SDK',
+          message: error.message,
+          confirmLabel: '选择 SDK 目录',
+        );
+        if (!configure || !context.mounted) return;
+        final sdkPath = usesPs5Chrome(context)
+            ? await showPs5FilePicker(
+                context,
+                mode: Ps5FilePickerMode.directory,
+                title: '选择 Ren’Py SDK 目录',
+              )
+            : await getDirectoryPath(confirmButtonText: '选择 SDK 目录');
+        if (sdkPath == null || !context.mounted) return;
+        await RenpyLauncher.launch(entry.path, sdkPath: sdkPath);
+        await preferences.setString(key, sdkPath);
+      }
+    } on RenpyLaunchException catch (error) {
+      if (context.mounted) notify(context, error.message);
+      return;
+    } on ProcessException catch (error) {
+      Log.warn('[Ren’Py] 启动失败 $error');
+      if (context.mounted) notify(context, '无法启动 Ren’Py，请检查该游戏的启动程序。');
+      return;
+    } on FileSystemException catch (error) {
+      Log.warn('[Ren’Py] 无法访问游戏目录 $error');
+      if (context.mounted) notify(context, '无法读取 Ren’Py 游戏目录。');
+      return;
+    }
+    if (context.mounted) {
+      await ref.read(libraryProvider.notifier).markPlayed(entry);
+    }
   }
 }
 
