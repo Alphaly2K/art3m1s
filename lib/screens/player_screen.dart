@@ -20,6 +20,7 @@ import '../controllers/ps5_game_sessions.dart';
 import '../controllers/ps5_input.dart';
 import '../controllers/two_finger_gesture.dart';
 import '../controllers/wheel_input.dart';
+import '../engine/backends/artemis/art3m1s_engine_runtime.dart';
 import '../engine/backends/artemis/artemis_v2_engine_runtime.dart';
 import '../engine/backends/katze/katze_engine_runtime.dart';
 import '../engine/backends/rfvp/rfvp_engine_runtime.dart';
@@ -299,8 +300,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       }
     } catch (error, stackTrace) {
       Log.error('[Player] 暂停游戏会话失败: $error\n$stackTrace');
-      await _shutdownRuntime();
-      if (mounted) _closePlayer();
+      try {
+        await _shutdownRuntime();
+      } finally {
+        if (mounted) _closePlayer();
+      }
     }
   }
 
@@ -507,42 +511,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     );
     final runtimePlatform = config.runtimePlatform;
 
-    Uint8List? iniContent;
-    try {
-      var runtimeProjectPath = widget.projectPath;
-      if (widget.engine == GameEngineKind.krkr &&
-          config.krkrEntryXp3.isNotEmpty) {
-        final entry = config.krkrEntryXp3;
-        if (entry.contains('/') ||
-            entry.contains('\\') ||
-            !entry.toLowerCase().endsWith('.xp3')) {
-          throw StateError('KRKR 启动 XP3 必须是游戏根目录中的文件名');
-        }
-        final archive = File(
-          '${widget.projectPath}${Platform.pathSeparator}$entry',
-        );
-        if (!await archive.exists()) {
-          throw StateError('KRKR 启动 XP3 不存在: $entry');
-        }
-        runtimeProjectPath = archive.path;
-      }
-      if (_bridge case final KatzeEngineRuntime runtime) {
-        runtime.scriptEncoding = config.katzeScriptEncoding;
-      }
-      iniContent = await _bridge.prepareProject(
-        projectPath: runtimeProjectPath,
-        isArchive: widget.source == GameSource.pfsArchive,
-        environmentPatchEnabled: config.environmentPatchEnabled,
-        platform: runtimePlatform,
-      );
-    } catch (error) {
-      Log.error('[Player] 项目资源挂载失败: $error');
-      _reportStartupFailure('项目资源挂载失败: $error');
-      return;
-    }
-    if (!mounted || _closing || iniContent == null) return;
-
-    _parseStageSize(iniContent);
+    // Artemis v1 stages files in a process-wide FileProvider until mounting.
+    final usesGlobalMount = handoff != null && _bridge is Art3m1sEngineRuntime;
+    final prepared = usesGlobalMount ? null : await _prepareProject(config);
+    if (!mounted || _closing || (!usesGlobalMount && prepared == null)) return;
 
     // 存档目录：统一放应用沙箱内，不分 PFS/目录模式。
     // iOS 使用 Documents/Art3m1s/Saves，方便通过 Files app 导入导出。
@@ -561,7 +533,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final saves = await AppDataPaths.savesDirectory();
     if (!mounted || _closing) return;
     final saveDir = '${saves.path}${Platform.pathSeparator}$gameId';
-    _bridge.setSaveDir(saveDir);
+    if (!usesGlobalMount) _bridge.setSaveDir(saveDir);
 
     if (config.translationEnabled) {
       final translations = await AppDataPaths.translationsDirectory();
@@ -588,6 +560,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       await _applyFontOverride();
     }
     if (!mounted || _closing) return;
+    final iniContent = usesGlobalMount
+        ? await _prepareProject(config)
+        : prepared;
+    if (!mounted || _closing || iniContent == null) return;
+    if (usesGlobalMount) _bridge.setSaveDir(saveDir);
+    _parseStageSize(iniContent);
 
     // 输入门控：项目补丁/资料库条目的环境特化过滤，在 bridge 出口统一生效。
     _bridge.configureInputGate(config.inputGate);
@@ -652,6 +630,41 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
     setState(() {});
     _startGameLoop();
+  }
+
+  Future<Uint8List?> _prepareProject(GameEntry config) async {
+    try {
+      var runtimeProjectPath = widget.projectPath;
+      if (widget.engine == GameEngineKind.krkr &&
+          config.krkrEntryXp3.isNotEmpty) {
+        final entry = config.krkrEntryXp3;
+        if (entry.contains('/') ||
+            entry.contains('\\') ||
+            !entry.toLowerCase().endsWith('.xp3')) {
+          throw StateError('KRKR 启动 XP3 必须是游戏根目录中的文件名');
+        }
+        final archive = File(
+          '${widget.projectPath}${Platform.pathSeparator}$entry',
+        );
+        if (!await archive.exists()) {
+          throw StateError('KRKR 启动 XP3 不存在: $entry');
+        }
+        runtimeProjectPath = archive.path;
+      }
+      if (_bridge case final KatzeEngineRuntime runtime) {
+        runtime.scriptEncoding = config.katzeScriptEncoding;
+      }
+      return await _bridge.prepareProject(
+        projectPath: runtimeProjectPath,
+        isArchive: widget.source == GameSource.pfsArchive,
+        environmentPatchEnabled: config.environmentPatchEnabled,
+        platform: config.runtimePlatform,
+      );
+    } catch (error) {
+      Log.error('[Player] 项目资源挂载失败: $error');
+      _reportStartupFailure('项目资源挂载失败: $error');
+      return null;
+    }
   }
 
   Future<bool> _waitToStartSession(Ps5GameSessionHandoff handoff) async {
@@ -1178,7 +1191,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       case final ArtemisV2EngineRuntime runtime:
         await runtime.close();
       default:
-        _bridge.shutdown();
+        try {
+          await _bridge.setSessionState(EngineSessionState.suspended);
+        } finally {
+          _bridge.shutdown();
+        }
     }
   }
 
