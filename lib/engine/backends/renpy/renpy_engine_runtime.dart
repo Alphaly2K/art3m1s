@@ -51,6 +51,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   double _y = 0;
   InputGatePolicy _inputGate = InputGatePolicy.full;
   TextTranslationService? _translation;
+  final _pendingTranslations = <int>{};
 
   @override
   bool get isInitialized => _initialized;
@@ -434,27 +435,35 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     final previous = _translation;
     if (identical(service, previous)) return;
     _translation = service;
+    for (final id in _pendingTranslations) {
+      _replyToTranslation(id, null);
+    }
+    _pendingTranslations.clear();
     if (previous != null) unawaited(previous.dispose());
+  }
+
+  void _replyToTranslation(int id, String? text) {
+    _send({
+      'type': 'translation',
+      'id': id,
+      if (text != null && text.length <= 65536) 'text': text,
+    });
   }
 
   void _translate(int id, String source) {
     final service = _translation;
-    void reply(String? text) {
-      _send({
-        'type': 'translation',
-        'id': id,
-        if (text != null && text.length <= 65536) 'text': text,
-      });
-    }
-
     if (service == null || !service.hostTranslationEnabled || _suspended) {
-      reply(null);
+      _replyToTranslation(id, null);
       return;
     }
+    _pendingTranslations.add(id);
     service.enqueue(
       source,
       onComplete: (text) {
-        if (identical(_translation, service)) reply(text);
+        if (identical(_translation, service) &&
+            _pendingTranslations.remove(id)) {
+          _replyToTranslation(id, text);
+        }
       },
     );
   }

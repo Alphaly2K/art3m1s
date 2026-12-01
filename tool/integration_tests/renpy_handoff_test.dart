@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:art3m1s/engine/backends/renpy/renpy_engine_runtime.dart';
 import 'package:art3m1s/engine/engine_runtime.dart';
+import 'package:art3m1s/services/text_translation_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -12,8 +13,12 @@ frame() {
     printf 'RNP1\001\000\000\000\001\000\000\000\377\000\000\377'
 }
 touch "$3/started"
+if [ -e "$3/request-translation" ]; then
+    printf 'RNT1\001\000\000\000\004\000\000\000line'
+fi
 while IFS= read -r command; do
     case "$command" in
+        *'"type":"translation"'*) printf '%s\n' "$command" >> "$3/events" ;;
         *'"type":"frame"'*)
             if [ -e "$3/hold-first-frame" ]; then
                 printf '%s\n' requested >> "$3/events"
@@ -211,6 +216,26 @@ void main() {
     }
   }, skip: !Platform.isMacOS && !Platform.isLinux);
 
+  test(
+    'Ren’Py releases pending translation when its service changes',
+    () async {
+      final fixture = await _fixture();
+      final runtime = await fixture.prepare('game');
+      final service = _HeldTranslation();
+      File.fromUri(
+        fixture.root.uri.resolve('game/request-translation'),
+      ).createSync();
+      runtime.configureTranslation(service);
+      expect(await runtime.loadProjectBytes(Uint8List(0)), isTrue);
+      await service.requested.future.timeout(const Duration(seconds: 3));
+
+      runtime.configureTranslation(null);
+      await fixture.until(() => fixture.events('game').isNotEmpty);
+      expect(fixture.events('game'), ['{"type":"translation","id":1}']);
+    },
+    skip: !Platform.isMacOS && !Platform.isLinux,
+  );
+
   test('Ren’Py waits for focus without expiring its first frame', () async {
     final (:root, :prepare, :events, :until, :started) = await _fixture();
     final runtime = await prepare('game');
@@ -346,4 +371,21 @@ final class _DelayedListing extends Fake implements Directory {
     await release.future;
     yield* directory.list(recursive: recursive, followLinks: followLinks);
   }
+}
+
+final class _HeldTranslation extends Fake implements TextTranslationService {
+  final requested = Completer<void>();
+
+  @override
+  bool get hostTranslationEnabled => true;
+
+  @override
+  void enqueue(
+    String source, {
+    String? ruby,
+    required void Function(String? translation) onComplete,
+  }) => requested.complete();
+
+  @override
+  Future<void> dispose() async {}
 }
