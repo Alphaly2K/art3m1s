@@ -67,7 +67,8 @@ class RenpyBridgeTest(unittest.TestCase):
             Interface=Interface, time=time, PERIODIC=5, REDRAW=redraw,
             TIMEEVENT=6, PERIODIC_INTERVAL=50,
         )
-        renpy = SimpleNamespace(display=SimpleNamespace(core=core), audio=SimpleNamespace(audio=Mock()))
+        audio = Mock(lock=threading.RLock(), all_channels=[])
+        renpy = SimpleNamespace(display=SimpleNamespace(core=core), audio=SimpleNamespace(audio=audio))
         output = io.BytesIO()
         bridge = module.Bridge(renpy, pygame, output)
         with patch.object(module, 'hide_window_function'), patch.object(threading.Thread, 'start'):
@@ -126,7 +127,7 @@ class RenpyBridgeTest(unittest.TestCase):
             KMOD_NUM=1,
             KMOD_CAPS=2,
         )
-        audio = Mock()
+        audio = Mock(lock=threading.RLock(), all_channels=[])
         core = SimpleNamespace(
             Interface=Interface,
             time=time,

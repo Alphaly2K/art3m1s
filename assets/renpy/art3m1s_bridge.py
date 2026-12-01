@@ -393,7 +393,12 @@ class Bridge:
             if interface.timeout_time is not None:
                 remaining = min(interface.timeout_time - core.get_time(), 3600)
                 pygame.time.set_timer(core.TIMEEVENT, max(1, int(remaining * 1000 + 1)))
-            audio.unpause_all()
+            with audio.lock:
+                audio.unpause_all()
+                # The SDK also resumes the decoders of script-paused channels.
+                for channel in audio.all_channels:
+                    if channel.paused:
+                        channel.pause()
             interface.force_redraw = True
             self.queue_event(core.REDRAW)
 

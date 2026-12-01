@@ -34,6 +34,9 @@ init python:
         position = renpy.music.get_pos(channel='music')
         if position is not None and position >= 0:
             record('audio ' + str(round(position * 1000)))
+        if renpy.music.get_pause(channel='music'):
+            get_state = getattr(renpy.music, 'get_state', None)
+            record('script pause ' + (get_state(channel='music') if get_state else 'unreported'))
     config.periodic_callbacks.append(tick)
     config.quit_callbacks.append(lambda: record('quit'))
     class InputProbe(renpy.Displayable):
@@ -47,6 +50,8 @@ init python:
 screen probe():
     add InputProbe()
     key 'K_a' action Function(record, 'key')
+    key 'K_p' action Function(renpy.music.set_pause, True)
+    key 'K_u' action Function(renpy.music.set_pause, False)
 label start:
     $ record('start')
     scene expression Solid('#b6379e')
@@ -395,6 +400,39 @@ void main() {
       await expectAudioResumed(one, switchedWhileInactive);
       await inputBarrier(one);
       expect(audioPositions(two), hasLength(outgoing.count));
+
+      List<String> scriptPauseStates() => [
+        for (final line in events(one))
+          if (line.startsWith('script pause ')) line.substring(13),
+      ];
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+      await until(
+        () => scriptPauseStates().length >= 5,
+        'the first game pauses its own audio track',
+      );
+      final scriptPausePosition = audioPositions(one).last;
+      expect(scriptPauseStates().last, anyOf('unreported', 'paused'));
+      activate(two);
+      await tester.pump();
+      await expectAudioResumed(two, outgoing);
+      final scriptPauseCount = scriptPauseStates().length;
+      activate(one);
+      await tester.pump();
+      await until(
+        () => scriptPauseStates().length >= scriptPauseCount + 4,
+        'the first game resumes with its audio track still paused by the script',
+      );
+      expect(audioPositions(one).last, scriptPausePosition);
+      expect(
+        scriptPauseStates().skip(scriptPauseCount),
+        everyElement(anyOf('unreported', 'paused')),
+      );
+      final scriptPaused = (
+        count: audioPositions(one).length,
+        position: scriptPausePosition,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyU);
+      await expectAudioResumed(one, scriptPaused);
       expect(read(one, 'start'), 1);
       expect(read(two, 'start'), 1);
     } finally {
