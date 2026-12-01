@@ -307,6 +307,12 @@ class Bridge:
             suspended = command.get('suspended')
             if isinstance(suspended, bool):
                 self.set_suspended(interface, suspended)
+                if suspended:
+                    try:
+                        self.output.write(HEADER.pack(b'RNS1', 0, 0))
+                        self.output.flush()
+                    except BrokenPipeError:
+                        self.renpy.exports.quit()
         elif kind == 'frame':
             self.frame_requested = True
         elif self.suspended:

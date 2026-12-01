@@ -15,7 +15,7 @@ SwiftUI 目录服务的合成输入验证可在安装 Xcode 命令行工具的 m
 
 ## Ren’Py 会话
 
-在可用的桌面图形和声音设备上运行。使用与本机平台和架构匹配的官方 Ren’Py 8 SDK，将 `RENPY_TEST_SDK` 指向包含 `renpy.py` 和 SDK 运行时的目录。测试会生成两个游戏和各自的音轨，验证切换会话、打开菜单和应用退到后台时的暂停与恢复。恢复会话时，音轨应从暂停的位置继续播放。测试也检查按住鼠标或键盘切换会话及失焦后，游戏能够接收新的输入，旧按压的松开事件和 Ctrl 跳读状态不会带入恢复后的会话。
+在可用的桌面图形和声音设备上运行。使用与本机平台和架构匹配的官方 Ren’Py 8 SDK，将 `RENPY_TEST_SDK` 指向包含 `renpy.py` 和 SDK 运行时的目录。测试会生成两个游戏和各自的音轨，验证切换会话、打开菜单和应用退到后台时的暂停与恢复。恢复会话时，音轨应从暂停的位置继续播放。测试也检查按住鼠标或键盘切换会话及失焦后，游戏能够接收新的输入，旧按压的松开事件和 Ctrl 跳读状态不会带入恢复后的会话。快速反向切换与窗口失焦交错时，回到前台后只有最后选中的会话继续播放并接收输入。
 
 在 macOS 或 Linux 上使用 shell。
 
@@ -165,3 +165,5 @@ build/macos/Build/Products/Debug/art3m1s.app/Contents/MacOS/art3m1s
 运行时用 `ARTEMIS_SHADER_TEST_ARCHIVE` 指定可使用的 PFS 单卷归档，用 `ARTEMIS_SHADER_TEST_HLSL`
 和 `ARTEMIS_SHADER_TEST_GLSL` 指定归档内实现反色的两个项目资源键。探针复制归档到临时目录，
 使用合成场景检查两种效果同帧绘制的窗口纹理和脚本截图。此检查不进入默认测试范围。
+
+在 macOS 或 Linux 上运行 `flutter test tool/integration_tests/renpy_handoff_test.dart` 可验证旧进程延迟确认时的快速切换、失焦以及取消等待启动。该测试使用临时生成的 shell 程序，无需 SDK。

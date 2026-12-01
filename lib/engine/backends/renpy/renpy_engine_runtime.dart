@@ -18,6 +18,10 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
 
   static const sdkPreferenceKey = 'renpy_sdk_path';
   static const _bridgeAsset = 'assets/renpy/art3m1s_bridge.py';
+  // Starting or resuming one child must wait for the outgoing child to pause.
+  static final _playbackBarriers = <Future<void>>{};
+  static const _startupTimeout = Duration(seconds: 45);
+  final _stopping = Completer<void>();
   final Stopwatch _clock = Stopwatch();
   final _exit = Completer<void>();
   Process? _process;
@@ -33,6 +37,10 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   bool _framePending = false;
   bool _hostSuspended = false;
   bool _sentSuspended = false;
+  bool _resumeQueued = false;
+  Completer<void>? _pauseApplied;
+  Completer<void>? _activation;
+  Timer? _pauseTimeout;
   EngineSessionState _sessionState = EngineSessionState.active;
   int _nextFrameAtMs = 0;
   int _width = 0;
@@ -75,10 +83,52 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   bool get _suspended => _hostSuspended || !_sessionState.isRunning;
 
   void _syncSuspension() {
-    // Keep startup's initial frame request runnable even if hidden.
-    if (_width == 0 || _sentSuspended == _suspended) return;
-    if (_send({'type': 'suspend', 'suspended': _suspended})) {
-      _sentSuspended = _suspended;
+    if (!_suspended) {
+      _activation?.complete();
+      _activation = null;
+      if (_sentSuspended && !_resumeQueued && !_closed && !_exit.isCompleted) {
+        _resumeQueued = true;
+        unawaited(_resumeAfterPauses());
+      }
+      return;
+    }
+    if (_process == null || _sentSuspended) return;
+    if (!_send({'type': 'suspend', 'suspended': true})) return;
+    _sentSuspended = true;
+    final applied = _pauseApplied = Completer<void>();
+    _playbackBarriers.add(applied.future);
+    _pauseTimeout = Timer(
+      _width == 0 ? _startupTimeout : const Duration(seconds: 10),
+      () {
+        Log.warn('[Ren’Py] 等待暂停确认超时');
+        unawaited(close());
+      },
+    );
+  }
+
+  void _completePause() {
+    _pauseTimeout?.cancel();
+    _pauseTimeout = null;
+    final applied = _pauseApplied;
+    if (applied == null) return;
+    _pauseApplied = null;
+    _playbackBarriers.remove(applied.future);
+    applied.complete();
+  }
+
+  Future<void> _resumeAfterPauses() async {
+    // Widget updates can mark the incoming session active in the same turn
+    // in which they tell the outgoing session to pause.
+    try {
+      await Future<void>.value();
+      while (_playbackBarriers.isNotEmpty && !_suspended && !_closed) {
+        await Future.wait(_playbackBarriers.toList());
+      }
+      if (!_suspended && _send({'type': 'suspend', 'suspended': false})) {
+        _sentSuspended = false;
+      }
+    } finally {
+      _resumeQueued = false;
     }
   }
 
@@ -121,25 +171,71 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       final script = File.fromUri(temp.uri.resolve('bridge.py'));
       await script.writeAsString(bridge);
       if (_closed) return false;
-      final process = await RenpyLauncher.startEmbedded(
+      final startup = await _startWhenActive(
         project,
         sdkPath: preferences.getString(sdkPreferenceKey),
-        bridgePath: script.path,
+        scriptPath: script.path,
+      );
+      if (startup == null) return false;
+      await startup.future.timeout(
+        _startupTimeout,
+        onTimeout: () => throw StateError('等待 Ren’Py 画面超时'),
+      );
+      final frame = _latestFrame;
+      if (frame == null || _closed) return false;
+      _width = frame.width;
+      _height = frame.height;
+      _syncSuspension();
+      return true;
+    } catch (_) {
+      if (_process != null) await close();
+      rethrow;
+    } finally {
+      if (_process == null) await _removeTemporary();
+    }
+  }
+
+  Future<Completer<void>?> _startWhenActive(
+    String project, {
+    required String? sdkPath,
+    required String scriptPath,
+  }) async {
+    while (!_closed) {
+      if (_suspended) {
+        await (_activation ??= Completer<void>()).future;
+      } else if (_playbackBarriers.isNotEmpty) {
+        await Future.any([
+          _stopping.future,
+          Future.wait(_playbackBarriers.toList()),
+        ]);
+      } else {
+        break;
+      }
+    }
+    if (_closed) return null;
+    final launching = Completer<void>();
+    _playbackBarriers.add(launching.future);
+    try {
+      final process = await RenpyLauncher.startEmbedded(
+        project,
+        sdkPath: sdkPath,
+        bridgePath: scriptPath,
       );
       if (_closed) {
         process.kill();
         await _waitForExit(process);
-        return false;
+        return null;
       }
       _process = process;
       process.stdin.done.ignore();
-      _startup = Completer<void>();
+      final startup = _startup = Completer<void>();
+      startup.future.ignore();
       final frames = RenpyFrameStream((frame) {
         _latestFrame = frame;
         _framePending = false;
         _startup?.complete();
         _startup = null;
-      });
+      }, onPaused: _completePause);
       process.stdout.listen((chunk) {
         if (_closed || _exit.isCompleted) return;
         try {
@@ -162,28 +258,17 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
         process.exitCode.then((code) {
           if (code != 0 && !_closed) Log.warn('[Ren’Py] $code: $stderrTail');
           _fail(StateError('Ren’Py 进程退出（$code）'));
+          _completePause();
           unawaited(_removeTemporary());
         }),
       );
       _clock.start();
       _requestFrame();
-      await _startup!.future.timeout(
-        const Duration(seconds: 45),
-        onTimeout: () {
-          throw StateError('等待 Ren’Py 画面超时');
-        },
-      );
-      final frame = _latestFrame;
-      if (frame == null || _closed) return false;
-      _width = frame.width;
-      _height = frame.height;
       _syncSuspension();
-      return true;
-    } catch (_) {
-      if (_process != null) await close();
-      rethrow;
+      return startup;
     } finally {
-      if (_process == null) await _removeTemporary();
+      _playbackBarriers.remove(launching.future);
+      launching.complete();
     }
   }
 
@@ -213,6 +298,9 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   Future<void> _stopProcess() async {
     _send(const {'type': 'quit'});
     _closed = true;
+    _stopping.complete();
+    _activation?.complete();
+    _activation = null;
     _latestFrame = null;
     _startup?.complete();
     _startup = null;
@@ -257,7 +345,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   }
 
   bool _sendInput(Map<String, Object> message) =>
-      _width != 0 && !_suspended && _send(message);
+      _width != 0 && !_suspended && !_sentSuspended && _send(message);
 
   void _requestFrame() {
     final now = _clock.elapsedMilliseconds;
@@ -273,7 +361,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
 
   @override
   Uint8List? advanceAndRender(int deltaMs) {
-    if (_suspended) return null;
+    if (_suspended || _sentSuspended) return null;
     final frame = _latestFrame;
     _latestFrame = null;
     _requestFrame();

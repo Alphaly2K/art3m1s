@@ -6,12 +6,17 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   test('Ren’Py reads frames split across headers and pixel bytes', () {
     final frames = <RenpyFrame>[];
-    final stream = RenpyFrameStream(frames.add);
+    var pauses = 0;
+    final stream = RenpyFrameStream(frames.add, onPaused: () => pauses++);
     final packet = [82, 78, 80, 49, 1, 0, 0, 0, 1, 0, 0, 0, 12, 34, 56, 255];
+    final ack = [82, 78, 83, 49, 0, 0, 0, 0, 0, 0, 0, 0];
     stream.add(packet.sublist(0, 3));
     stream.add(packet.sublist(3, 14));
     expect(frames, isEmpty);
-    stream.add([...packet.sublist(14), ...packet]);
+    stream.add([...packet.sublist(14), ...ack.sublist(0, 6)]);
+    expect(pauses, 0);
+    stream.add([...ack.sublist(6), ...packet]);
+    expect(pauses, 1);
     expect(frames.length, 2);
     expect(frames.first.width, 1);
     expect(frames.first.height, 1);

@@ -3,11 +3,12 @@ import 'dart:typed_data';
 
 typedef RenpyFrame = ({int width, int height, Uint8List pixels});
 
-/// Decodes a stream of RNP1 headers followed by tightly packed RGBA pixels.
+/// Decodes RGBA frames (RNP1) and pause acknowledgments (RNS1).
 final class RenpyFrameStream {
-  RenpyFrameStream(this.onFrame);
+  RenpyFrameStream(this.onFrame, {this.onPaused});
 
   final void Function(RenpyFrame) onFrame;
+  final void Function()? onPaused;
   final Uint8List _header = Uint8List(12);
   Uint8List? _pixels;
   int _offset = 0;
@@ -30,7 +31,12 @@ final class RenpyFrameStream {
         onFrame((width: _width, height: _height, pixels: target));
       } else {
         final fields = ByteData.sublistView(_header);
-        if (fields.getUint32(0) != 0x524e5031) {
+        final type = fields.getUint32(0);
+        if (type == 0x524e5331 && fields.getUint64(4) == 0) {
+          onPaused?.call();
+          continue;
+        }
+        if (type != 0x524e5031) {
           throw const FormatException('Invalid Ren’Py frame header');
         }
         _width = fields.getUint32(4, Endian.little);

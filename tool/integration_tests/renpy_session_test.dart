@@ -345,6 +345,22 @@ void main() {
         () => read(two, 'mouse up') == 1 && read(two, 'b up') == 1,
         'new mouse and key presses include their releases after resuming',
       );
+
+      activate(one);
+      await tester.pump();
+      activate(two);
+      await tester.pump();
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      activate(one);
+      await tester.pump();
+      final switchedWhileInactive = await expectPaused(one);
+      final outgoing = await expectPaused(two);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await expectAudioResumed(one, switchedWhileInactive);
+      await inputBarrier(one);
+      expect(audioPositions(two), hasLength(outgoing.count));
+      expect(read(one, 'start'), 1);
+      expect(read(two, 'start'), 1);
     } finally {
       await binding.handleRequestAppExit();
       await tester.pumpWidget(const SizedBox());

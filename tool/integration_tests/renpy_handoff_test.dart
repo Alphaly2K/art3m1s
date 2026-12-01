@@ -1,0 +1,121 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:art3m1s/engine/backends/renpy/renpy_engine_runtime.dart';
+import 'package:art3m1s/engine/engine_runtime.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+const _child = r'''#!/bin/sh
+touch "$3/started"
+while IFS= read -r command; do
+    case "$command" in
+        *'"type":"frame"'*) printf 'RNP1\001\000\000\000\001\000\000\000\377\000\000\377' ;;
+        *'"suspended":true'*)
+            printf '%s\n' pending >> "$3/events"
+            while [ -e "$3/hold-pause" ]; do sleep 0.02; done
+            printf '%s\n' paused >> "$3/events"
+            printf 'RNS1\000\000\000\000\000\000\000\000'
+            ;;
+        *'"suspended":false'*) printf '%s\n' resumed >> "$3/events" ;;
+        *'"type":"quit"'*) exit 0 ;;
+    esac
+done
+''';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('Ren’Py waits for a pause before the latest resume', () async {
+    final root = Directory.systemTemp.createTempSync('art3m1s-renpy-switch-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final sdk = root.uri.resolve('sdk/');
+    final launcher = File.fromUri(sdk.resolve('renpy.py'))
+      ..createSync(recursive: true);
+    for (final platform in ['mac-universal', 'linux-x86_64', 'linux-aarch64']) {
+      final interpreter = File.fromUri(sdk.resolve('lib/py3-$platform/python'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync(_child);
+      final chmod = await Process.run('chmod', ['u+x', interpreter.path]);
+      expect(chmod.exitCode, 0, reason: '${chmod.stderr}');
+    }
+    // ignore: invalid_use_of_visible_for_testing_member
+    SharedPreferences.setMockInitialValues({
+      RenpyEngineRuntime.sdkPreferenceKey: launcher.parent.path,
+    });
+
+    Future<RenpyEngineRuntime> prepare(String name) async {
+      final project = root.uri.resolve('$name/');
+      File.fromUri(
+        project.resolve('game/script.rpy'),
+      ).createSync(recursive: true);
+      final runtime = RenpyEngineRuntime();
+      addTearDown(runtime.close);
+      await runtime.prepareProject(
+        projectPath: Directory.fromUri(project).path,
+        isArchive: false,
+        environmentPatchEnabled: false,
+        platform: 'TEST',
+      );
+      return runtime;
+    }
+
+    List<String> events(String game) {
+      final journal = File.fromUri(root.uri.resolve('$game/events'));
+      return journal.existsSync() ? journal.readAsLinesSync() : const [];
+    }
+
+    Future<void> until(bool Function() done) async {
+      final deadline = Stopwatch()..start();
+      while (!done() && deadline.elapsed < const Duration(seconds: 3)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(done(), isTrue, reason: 'A ${events('a')} B ${events('b')}');
+    }
+
+    bool started(String game) =>
+        File.fromUri(root.uri.resolve('$game/started')).existsSync();
+    final a = await prepare('a');
+    final b = await prepare('b');
+    final cancelled = await prepare('cancelled');
+    expect(await a.loadProjectBytes(Uint8List(0)), isTrue);
+    final holdA = File.fromUri(root.uri.resolve('a/hold-pause'))..createSync();
+    final hold = File.fromUri(root.uri.resolve('b/hold-pause'))..createSync();
+    try {
+      await a.setSessionState(EngineSessionState.suspended);
+      final loading = b.loadProjectBytes(Uint8List(0));
+      final cancelledLoad = cancelled.loadProjectBytes(Uint8List(0));
+      await until(() => events('a').contains('pending'));
+      await Future<void>.delayed(const Duration(milliseconds: 160));
+      expect(started('b'), isFalse);
+      expect(started('cancelled'), isFalse);
+      await cancelled.close().timeout(const Duration(seconds: 2));
+      expect(await cancelledLoad, isFalse);
+      holdA.deleteSync();
+      expect(await loading, isTrue);
+      expect(events('a'), ['pending', 'paused']);
+      expect(started('cancelled'), isFalse);
+
+      await b.setSessionState(EngineSessionState.suspended);
+      await a.setSessionState(EngineSessionState.active);
+      await until(() => events('b').contains('pending'));
+      await Future<void>.delayed(const Duration(milliseconds: 160));
+      expect(events('a'), isNot(contains('resumed')));
+
+      b.setHostSuspended(true);
+      await a.setSessionState(EngineSessionState.suspended);
+      await b.setSessionState(EngineSessionState.active);
+      hold.deleteSync();
+      await until(() => events('b').contains('paused'));
+      await Future<void>.delayed(const Duration(milliseconds: 160));
+      expect(events('a'), isNot(contains('resumed')));
+      expect(events('b'), isNot(contains('resumed')));
+
+      b.setHostSuspended(false);
+      await until(() => events('b').lastOrNull == 'resumed');
+      expect(events('a'), ['pending', 'paused']);
+    } finally {
+      if (holdA.existsSync()) holdA.deleteSync();
+      if (hold.existsSync()) hold.deleteSync();
+    }
+  }, skip: !Platform.isMacOS && !Platform.isLinux);
+}
