@@ -79,7 +79,14 @@ while IFS= read -r command; do
             fi
             if [ -e "$3/record-input" ]; then printf '%s\n' "$command" >> "$3/events"; fi
             ;;
-        *'"type":"button"'*|*'"type":"text"'*|*'"type":"move"'*)
+        *'"type":"move"'*)
+            if [ -e "$3/discard-move" ]; then
+                printf '%s\n' discarded-move >> "$3/events"
+            elif [ -e "$3/record-input" ]; then
+                printf '%s\n' "$command" >> "$3/events"
+            fi
+            ;;
+        *'"type":"button"'*|*'"type":"text"'*)
             if [ -e "$3/record-input" ]; then printf '%s\n' "$command" >> "$3/events"; fi
             ;;
         *'"type":"quit"'*)
@@ -395,6 +402,32 @@ void main() {
     } finally {
       if (hold.existsSync()) hold.deleteSync();
     }
+  }, skip: !Platform.isMacOS && !Platform.isLinux);
+
+  test('Ren’Py restores pointer movement discarded by pause', () async {
+    final (:root, :prepare, :events, :until, started: _) = await _fixture();
+    final runtime = await prepare('game');
+    final discard = File.fromUri(root.uri.resolve('game/discard-move'))
+      ..createSync();
+    File.fromUri(root.uri.resolve('game/record-input')).createSync();
+    expect(await runtime.loadProjectBytes(Uint8List(0)), isTrue);
+
+    runtime.feedMouse(1, 0);
+    runtime.setHostSuspended(true);
+    await runtime.waitForPlaybackToStop();
+    expect(events('game'), ['discarded-move', 'pending', 'paused']);
+
+    discard.deleteSync();
+    runtime.setHostSuspended(false);
+    const position = '{"type":"move","x":1.0,"y":0.0}';
+    await until(() => events('game').contains(position));
+    expect(events('game'), [
+      'discarded-move',
+      'pending',
+      'paused',
+      'resumed',
+      position,
+    ]);
   }, skip: !Platform.isMacOS && !Platform.isLinux);
 
   test('Ren’Py presents only a fresh frame after confirming resume', () async {
