@@ -18,7 +18,9 @@ import 'renpy_launcher.dart';
 
 final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     implements EngineTextInput {
-  RenpyEngineRuntime() : super(GameEngineKind.renpy);
+  RenpyEngineRuntime({this.isFramePresented}) : super(GameEngineKind.renpy);
+
+  final bool Function()? isFramePresented;
 
   static const sdkPreferenceKey = 'renpy_sdk_path';
   static const _bridgeAsset = 'assets/renpy/art3m1s_bridge.py';
@@ -482,9 +484,12 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       !_closed &&
       !_exit.isCompleted;
 
-  /// A resumed child must send a fresh frame before accepting game actions.
+  /// Game actions need a fresh frame from the current playback period.
   bool get isAcceptingInput =>
-      _width != 0 && _playbackReady && _firstFrameTimer == null;
+      _width != 0 &&
+      _playbackReady &&
+      _firstFrameTimer == null &&
+      (isFramePresented?.call() ?? true);
 
   bool _sendInput(Map<String, Object> message) =>
       isAcceptingInput && _send(message);

@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' as ui show AppExitResponse, Image;
+import 'dart:ui' as ui show AppExitResponse, Image, PointerDeviceKind;
 
 import 'package:art3m1s/controllers/ps5_game_sessions.dart';
 import 'package:art3m1s/engine/engine_runtime.dart';
@@ -36,7 +36,16 @@ while IFS= read -r command; do
             touch "$3/paused"
             printf 'RNS1\000\000\000\000\000\000\000\000'
             ;;
-        *'"suspended":false'*) printf 'RNR1\000\000\000\000\000\000\000\000' ;;
+        *'"suspended":false'*)
+            printf 'RNR1\000\000\000\000\000\000\000\000'
+            if [ -e "$3/check-resume-clicks" ]; then
+                printf 'RNP1\001\000\000\000\001\000\000\000\000\377\000\377'
+                printf 'RNT1\001\000\000\000\004\000\000\000line'
+            fi
+            ;;
+        *'"type":"translation"'*) touch "$3/resume-frame-received" ;;
+        *'"type":"button"'*'"down":true'*) printf 'click\n' >> "$3/clicks" ;;
+        *'"type":"key"'*'"down":false'*) touch "$3/input-drained" ;;
         *'"type":"quit"'*)
             touch "$3/quit-requested"
             while [ -e "$3/hold-quit" ]; do sleep 0.02; done
@@ -129,6 +138,83 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     }
   }, skip: !Platform.isMacOS && !Platform.isLinux);
+  testWidgets('Ren’Py ignores clicks on the old image after resuming', (
+    tester,
+  ) async {
+    final previousPolicy = binding.framePolicy;
+    binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps;
+    addTearDown(() => binding.framePolicy = previousPolicy);
+    final root = await _prepareSdk(binding);
+    final project = Directory.fromUri(root.uri.resolve('game/'));
+    File.fromUri(
+      project.uri.resolve('game/script.rpy'),
+    ).createSync(recursive: true);
+    File marker(String name) => File.fromUri(project.uri.resolve(name));
+    marker('resident').createSync();
+    marker('check-resume-clicks').createSync();
+
+    final image = find.descendant(
+      of: find.byType(PlayerScreen),
+      matching: find.byType(RawImage),
+    );
+    ui.Image? currentFrame() =>
+        tester.widgetList<RawImage>(image).firstOrNull?.image;
+    Future<void> until(bool Function() check, {required bool pump}) async {
+      final clock = Stopwatch()..start();
+      while (!check() && clock.elapsed < const Duration(seconds: 4)) {
+        if (pump) {
+          await tester.pump(const Duration(milliseconds: 20));
+        } else {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+      }
+    }
+
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: PlayerScreen(
+            gameId: 'click-on-resume',
+            projectPath: project.path,
+            source: GameSource.directory,
+            engine: GameEngineKind.renpy,
+            translationEnabled: false,
+            translationPatchPath: '',
+            environmentPatchEnabled: false,
+            addedAt: DateTime(2026),
+          ),
+        ),
+      ),
+    );
+    try {
+      await until(() => currentFrame() != null, pump: true);
+      final previousFrame = currentFrame();
+      expect(previousFrame, isNotNull);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await until(marker('paused').existsSync, pump: false);
+      expect(marker('paused').existsSync(), isTrue);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      // The child asks for a translation after writing the new frame.
+      await until(marker('resume-frame-received').existsSync, pump: false);
+      expect(marker('resume-frame-received').existsSync(), isTrue);
+      expect(currentFrame(), same(previousFrame));
+      await tester.tap(image.first, kind: ui.PointerDeviceKind.mouse);
+
+      await until(() => currentFrame() != previousFrame, pump: true);
+      expect(currentFrame(), isNot(same(previousFrame)));
+      await tester.tap(image.first, kind: ui.PointerDeviceKind.mouse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+      await until(marker('input-drained').existsSync, pump: false);
+      expect(marker('input-drained').existsSync(), isTrue);
+      expect(marker('clicks').readAsLinesSync(), ['click']);
+    } finally {
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await binding.handleRequestAppExit();
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  }, skip: !Platform.isMacOS && !Platform.isLinux);
+
   testWidgets('app exit waits for resident and detached Ren’Py processes', (
     tester,
   ) async {

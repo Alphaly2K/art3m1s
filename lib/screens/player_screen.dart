@@ -139,6 +139,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   Timer? _sharedTextureResizeTimer;
   bool _frameInFlight = false;
   int _pixelFrameGeneration = 0;
+  int? _renpyPresentedFrameGeneration;
   bool _closing = false;
   GameEntry? _activeConfig;
   Future<void>? _translationUpdate;
@@ -222,6 +223,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       renderBackend: _artemisMacBackend ?? 3,
       onDialogRequested: _showEngineDialog,
       onWindowAction: _handleEngineWindowAction,
+      isRenpyFramePresented: () =>
+          _renpyPresentedFrameGeneration == _pixelFrameGeneration,
     );
     if (_bridge is RenpyEngineRuntime) {
       final lifecycle = WidgetsBinding.instance.lifecycleState;
@@ -1263,6 +1266,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           _frameImage = image;
           old?.dispose();
           setState(() {});
+          if (runtime is RenpyEngineRuntime &&
+              _renpyPresentedFrameGeneration != generation) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted &&
+                  _canRunGame &&
+                  generation == _pixelFrameGeneration) {
+                _renpyPresentedFrameGeneration = generation;
+              }
+            });
+          }
         } finally {
           _frameInFlight = false;
         }

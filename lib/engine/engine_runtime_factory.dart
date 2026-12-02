@@ -46,6 +46,7 @@ class EngineRuntimeFactory {
     void Function(EngineDialogRequest request)? onDialogRequested,
     FutureOr<void> Function(EngineWindowAction action)? onWindowAction,
     bool? engineCursorControlEnabled,
+    bool Function()? isRenpyFramePresented,
   }) {
     return switch (engine) {
       GameEngineKind.art3m1s
@@ -69,7 +70,9 @@ class EngineRuntimeFactory {
       GameEngineKind.siglus => SiglusEngineRuntime(
         onDialogRequested: onDialogRequested,
       ),
-      GameEngineKind.renpy => RenpyEngineRuntime(),
+      GameEngineKind.renpy => RenpyEngineRuntime(
+        isFramePresented: isRenpyFramePresented,
+      ),
       GameEngineKind.rnscripter => RnscripterEngineRuntime(
         onWindowAction: onWindowAction,
       ),

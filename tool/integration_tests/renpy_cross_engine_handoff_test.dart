@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show PointerDeviceKind;
+import 'dart:ui' as ui show Image, PointerDeviceKind;
 
 import 'package:art3m1s/controllers/ps5_game_sessions.dart';
 import 'package:art3m1s/engine/backends/renpy/renpy_engine_runtime.dart';
@@ -118,20 +118,17 @@ end
       of: find.byType(PlayerScreen),
       matching: find.byType(RawImage),
     );
-    bool visibleFrame() => image.evaluate().any(
-      (element) => (element.widget as RawImage).image != null,
-    );
-    Future<int?> visibleColor() async {
-      final frame = image
-          .evaluate()
-          .map((element) => (element.widget as RawImage).image)
-          .nonNulls
-          .firstOrNull;
-      return (await frame?.toByteData())?.getUint32(0);
-    }
+    ui.Image? visibleImage() => tester
+        .widgetList<RawImage>(image)
+        .map((widget) => widget.image)
+        .nonNulls
+        .firstOrNull;
+    bool visibleFrame() => visibleImage() != null;
+    Future<int?> visibleColor() async =>
+        (await visibleImage()?.toByteData())?.getUint32(0);
 
     Future<void> clickFrame() =>
-        tester.tap(image.first, kind: PointerDeviceKind.mouse);
+        tester.tap(image.first, kind: ui.PointerDeviceKind.mouse);
     Future<void> until(
       FutureOr<bool> Function() condition,
       String description,
@@ -232,10 +229,14 @@ end
       expect(events('tab-down'), 0);
       expect(events('tab-up'), 0);
 
+      final previousImage = visibleImage();
       holdResume.deleteSync();
       await until(
-        () => events('resumed') == 1,
-        'Ren’Py resumed after RNScripter',
+        () =>
+            events('resumed') == 1 &&
+            visibleFrame() &&
+            !identical(visibleImage(), previousImage),
+        'Ren’Py displayed its resumed frame after RNScripter',
       );
       await tester.sendKeyDownEvent(LogicalKeyboardKey.tab);
       await tester.pump();
