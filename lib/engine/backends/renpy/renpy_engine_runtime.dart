@@ -118,6 +118,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     if (_process == null || _sentSuspended) return;
     if (!_send({'type': 'suspend', 'suspended': true})) return;
     _sentSuspended = true;
+    _pendingTranslations.clear();
     _latestFrame = null;
     _completeResume();
     _startupTimer?.cancel();
@@ -533,7 +534,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
 
   void _translate(int id, String source) {
     final service = _translation;
-    if (service == null || !service.hostTranslationEnabled || _suspended) {
+    if (service == null || !service.hostTranslationEnabled || !_playbackReady) {
       _replyToTranslation(id, null);
       return;
     }

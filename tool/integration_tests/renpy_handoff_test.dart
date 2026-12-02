@@ -45,6 +45,9 @@ while IFS= read -r command; do
             ;;
         *'"suspended":true'*)
             printf '%s\n' pending >> "$3/events"
+            if [ -e "$3/request-translation-on-handoff" ]; then
+                printf 'RNT1\002\000\000\000\004\000\000\000late'
+            fi
             while [ -e "$3/hold-pause" ]; do sleep 0.02; done
             if [ -e "$3/late-first-frame" ]; then
                 rm "$3/hold-first-frame"
@@ -64,6 +67,9 @@ while IFS= read -r command; do
             fi
             printf '%s\n' resumed >> "$3/events"
             printf 'RNR1\000\000\000\000\000\000\000\000'
+            if [ -e "$3/request-translation-on-handoff" ]; then
+                printf 'RNT1\003\000\000\000\005\000\000\000fresh'
+            fi
             if [ -e "$3/hold-frame-after-resume" ]; then
                 while [ -e "$3/hold-frame-after-resume" ]; do sleep 0.02; done
                 frame
@@ -282,6 +288,35 @@ void main() {
     },
     skip: !Platform.isMacOS && !Platform.isLinux,
   );
+
+  test('Ren’Py drops translations from the interrupted playback', () async {
+    final (:root, :prepare, :events, :until, started: _) = await _fixture();
+    final runtime = await prepare('game');
+    final service = _HeldTranslation();
+    for (final marker in [
+      'request-translation',
+      'request-translation-on-handoff',
+    ]) {
+      File.fromUri(root.uri.resolve('game/$marker')).createSync();
+    }
+    runtime.configureTranslation(service);
+    expect(await runtime.loadProjectBytes(Uint8List(0)), isTrue);
+    await service.requested.future.timeout(const Duration(seconds: 3));
+
+    runtime.setHostSuspended(true);
+    runtime.setHostSuspended(false);
+    service.callbacks['line']!('Late reply');
+    await until(() => service.callbacks.containsKey('fresh'));
+    service.callbacks['fresh']!('Current reply');
+    const currentReply = '{"type":"translation","id":3,"text":"Current reply"}';
+    await until(() => events('game').contains(currentReply));
+
+    expect(service.callbacks.keys, ['line', 'fresh']);
+    expect(events('game').where((event) => event.startsWith('{')), [
+      '{"type":"translation","id":2}',
+      currentReply,
+    ]);
+  }, skip: !Platform.isMacOS && !Platform.isLinux);
 
   test(
     'Ren’Py releases output pipes on exit when a game helper inherits them',
@@ -678,6 +713,7 @@ final class _DelayedListing extends Fake implements Directory {
 
 final class _HeldTranslation extends Fake implements TextTranslationService {
   final requested = Completer<void>();
+  final callbacks = <String, void Function(String?)>{};
 
   @override
   bool get hostTranslationEnabled => true;
@@ -687,7 +723,10 @@ final class _HeldTranslation extends Fake implements TextTranslationService {
     String source, {
     String? ruby,
     required void Function(String? translation) onComplete,
-  }) => requested.complete();
+  }) {
+    callbacks[source] = onComplete;
+    if (!requested.isCompleted) requested.complete();
+  }
 
   @override
   Future<void> dispose() async {}
