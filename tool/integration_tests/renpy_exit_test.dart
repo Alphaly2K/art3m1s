@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui show AppExitResponse, Image, PointerDeviceKind;
 
@@ -26,6 +27,11 @@ if [ -e "$3/hold-startup" ]; then
     exit 19
 fi
 while IFS= read -r command; do
+    if [ -e "$3/record-pointer" ]; then
+        case "$command" in
+            *'"type":"button"'*|*'"type":"move"'*|*'"type":"cancel-touch"'*) printf '%s\n' "$command" >> "$3/pointer-events" ;;
+        esac
+    fi
     case "$command" in
         *'"type":"frame"'*)
             while [ -e "$3/gate-frames" ] && [ ! -e "$3/send-frame" ]; do sleep 0.02; done
@@ -237,6 +243,90 @@ void main() {
       await nextFirst.up();
       await until(marker('right-clicks').existsSync, pump: false);
       expect(marker('right-clicks').readAsLinesSync(), ['right click']);
+
+      marker('record-pointer').createSync();
+      final journal = marker('pointer-events');
+      Future<List<String>> pointerEvents() async {
+        final drained = marker('input-drained');
+        if (drained.existsSync()) drained.deleteSync();
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+        await until(drained.existsSync, pump: false);
+        expect(drained.existsSync(), isTrue);
+        if (!journal.existsSync()) return [];
+        final records = [
+          for (final line in journal.readAsLinesSync())
+            jsonDecode(line) as Map<String, Object?>,
+        ];
+        journal.deleteSync();
+        return [
+          for (final record in records)
+            if (record['type'] == 'button')
+              '${record['button']}:${record['down'] == true ? 'down' : 'up'}'
+            else
+              record['type']! as String,
+        ];
+      }
+
+      await tester.tapAt(center, kind: ui.PointerDeviceKind.touch);
+      expect(await pointerEvents(), ['1:down', '1:up']);
+
+      final cancelled = await tester.startGesture(center);
+      await cancelled.cancel();
+      expect(await pointerEvents(), ['1:down', 'cancel-touch']);
+
+      final gestureFirst = await tester.startGesture(center);
+      final gestureSecond = await tester.startGesture(
+        center + const Offset(8, 0),
+      );
+      await gestureSecond.up();
+      await gestureFirst.up();
+      expect(await pointerEvents(), [
+        '1:down',
+        'cancel-touch',
+        '3:down',
+        '3:up',
+      ]);
+
+      final mouse = await tester.startGesture(
+        center,
+        kind: ui.PointerDeviceKind.mouse,
+      );
+      final competingTouch = await tester.startGesture(
+        center + const Offset(8, 0),
+      );
+      await competingTouch.cancel();
+      await mouse.up();
+      expect((await pointerEvents()).where((event) => event != 'move'), [
+        '1:down',
+        '1:up',
+      ]);
+
+      final touch = await tester.startGesture(center);
+      await tester.tapAt(
+        center + const Offset(8, 0),
+        kind: ui.PointerDeviceKind.mouse,
+      );
+      await touch.up();
+      expect(await pointerEvents(), ['1:down', '1:up']);
+
+      final old = await tester.startGesture(center);
+      marker('paused').deleteSync();
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await until(marker('paused').existsSync, pump: false);
+      expect(marker('paused').existsSync(), isTrue);
+      final beforeResume = currentFrame();
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await until(() => currentFrame() != beforeResume, pump: true);
+      expect(currentFrame(), isNot(same(beforeResume)));
+      await tester.pump();
+      await pointerEvents();
+
+      final owner = await tester.startGesture(center + const Offset(8, 0));
+      await old.moveBy(const Offset(4, 0));
+      await old.up();
+      await owner.moveBy(const Offset(3, 0));
+      await owner.up();
+      expect(await pointerEvents(), ['1:down', 'move', '1:up']);
     } finally {
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await binding.handleRequestAppExit();

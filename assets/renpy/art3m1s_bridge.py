@@ -17,7 +17,7 @@ from collections import deque
 
 
 HEADER = struct.Struct('<4sII')
-INPUT_COMMANDS = ('move', 'button', 'wheel', 'key', 'text')
+INPUT_COMMANDS = ('move', 'button', 'cancel-touch', 'wheel', 'key', 'text')
 OUTSIDE_STAGE = (-1.0, -1.0)
 TEXT_TOKENS = re.compile(r'\{\{|\[\[|\{[^{}]*\}|\[[^\[\]]*\]|[\[{]')
 TEXT_TAGS = re.compile(r'\{\{|\{[^{}]*\}')
@@ -611,6 +611,10 @@ class Bridge:
             self.frame_requested = True
         elif self.suspended:
             return
+        elif kind == 'cancel-touch':
+            if 1 in self.buttons:
+                self.buttons.remove(1)
+                self.renpy.display.focus.set_grab(None)
         elif kind == 'move':
             pos, rel = self.move(command)
             inside = self.position != OUTSIDE_STAGE

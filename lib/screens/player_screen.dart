@@ -1863,6 +1863,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final touchpadEnabled =
         (Platform.isAndroid || Platform.isIOS) &&
         ref.watch(settingsProvider.select((s) => s.mobileTouchpadEnabled));
+    final touchRuntime = switch (_bridge) {
+      final RenpyEngineRuntime runtime when _effectiveInputGate.touch =>
+        runtime,
+      _ => null,
+    };
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1891,8 +1896,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             }
             if (event.kind == PointerDeviceKind.touch) {
               _pointerPositions[event.pointer] = event.localPosition;
-              if (_twoFingerPointerRouting) {
-                _handleTwoFingerMove();
+              if (_twoFingerPointerRouting) _handleTwoFingerMove();
+              if (_twoFingerPointerRouting || touchRuntime != null) {
                 _feedTouch(event, 1, ox, oy, scale);
                 return;
               }
@@ -1912,7 +1917,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               _beginTwoFingerGesture();
             }
             _gameFocusNode.requestFocus();
-            if (!_twoFingerPointerRouting) {
+            if (event.kind == PointerDeviceKind.touch && touchRuntime != null) {
+              if (!_twoFingerGesture.active) {
+                _feedTouch(event, 0, ox, oy, scale);
+              }
+              return;
+            }
+            if (!_twoFingerPointerRouting || touchRuntime != null) {
               _feedPointerPosition(event, ox, oy, scale);
               _syncPointerButtons(event.buttons, newPress: true);
             }
@@ -1924,7 +1935,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             }
             final routed =
                 event.kind == PointerDeviceKind.touch &&
-                _twoFingerPointerRouting;
+                (_twoFingerPointerRouting || touchRuntime != null);
             if (event.kind == PointerDeviceKind.touch) {
               _endTwoFingerGesture();
               _activePointers.remove(event.pointer);
@@ -1948,8 +1959,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               _activePointers.remove(event.pointer);
               _pointerPositions.remove(event.pointer);
             }
-            _feedTouch(event, 2, ox, oy, scale);
-            _releasePointerButtons();
+            if (event.kind == PointerDeviceKind.touch && touchRuntime != null) {
+              touchRuntime.cancelTouch(event.pointer);
+            } else {
+              _feedTouch(event, 2, ox, oy, scale);
+              _releasePointerButtons();
+            }
             if (_activePointers.isEmpty) {
               _twoFingerPointerRouting = false;
             }
@@ -2189,7 +2204,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
     if (_activePointers.length < 2) return;
     _twoFingerPointerRouting = true;
-    _releasePointerButtons();
+    if (_bridge case final RenpyEngineRuntime runtime
+        when _effectiveInputGate.touch) {
+      runtime.cancelTouch();
+    } else {
+      _releasePointerButtons();
+    }
     _twoFingerGesture.begin(_activePointerPositions);
   }
 

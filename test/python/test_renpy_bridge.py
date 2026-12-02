@@ -168,6 +168,19 @@ class RenpyBridgeTest(unittest.TestCase):
         self.assertEqual(output.getvalue(), module.HEADER.pack(b'RNS1', 0, 0)
                          + module.HEADER.pack(b'RNR1', 0, 0))
 
+    def test_touch_cancel_releases_left_without_a_click(self):
+        module = load_bridge()
+        focus = SimpleNamespace(set_grab=Mock())
+        renpy = SimpleNamespace(display=SimpleNamespace(focus=focus))
+        bridge = module.Bridge(renpy, None, io.BytesIO())
+        bridge.buttons.update((1, 3))
+
+        bridge.handle(None, {'type': 'cancel-touch'})
+
+        self.assertEqual(bridge.buttons, {3})
+        self.assertFalse(bridge.events)
+        focus.set_grab.assert_called_once_with(None)
+
     def test_resume_keeps_a_queued_timeout_in_order(self):
         module = load_bridge()
         periodic, redraw, timeout, custom = range(1, 5)

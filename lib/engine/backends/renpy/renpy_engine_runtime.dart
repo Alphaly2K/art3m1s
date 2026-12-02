@@ -60,6 +60,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   double _y = 0;
   bool _hasPointerPosition = false;
   int? _activeTouch;
+  bool _primaryMouseDown = false;
   InputGatePolicy _inputGate = InputGatePolicy.full;
   TextTranslationService? _translation;
   final _pendingTranslations = <int>{};
@@ -119,6 +120,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       return;
     }
     _activeTouch = null;
+    _primaryMouseDown = false;
     if (_process == null || _sentSuspended) return;
     if (!_send({'type': 'suspend', 'suspended': true})) return;
     _sentSuspended = true;
@@ -570,7 +572,12 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
 
   @override
   void feedMouse(int x, int y) {
-    if (!_inputGate.mouseMove || _width == 0 || _height == 0) return;
+    if (!_inputGate.mouseMove ||
+        _width == 0 ||
+        _height == 0 ||
+        _activeTouch != null) {
+      return;
+    }
     _x = (x / _width).clamp(0.0, 1.0);
     _y = (y / _height).clamp(0.0, 1.0);
     _hasPointerPosition = true;
@@ -578,7 +585,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   }
 
   void leaveStage() {
-    if (!_inputGate.mouseMove || _x < 0) return;
+    if (!_inputGate.mouseMove || _x < 0 || _activeTouch != null) return;
     _x = _y = -1;
     _hasPointerPosition = true;
     _sendPointerPosition();
@@ -592,18 +599,24 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   @override
   void feedMouseButton(int button, bool pressed) {
     if (!_inputGate.mouseButtons || (pressed && _x < 0)) return;
+    if (button == 1 && (_activeTouch != null || _primaryMouseDown == pressed)) {
+      return;
+    }
     final sdlButton = switch (button) {
       2 => 3,
       3 => 2,
       _ => button,
     };
-    _sendInput({
-      'type': 'button',
-      'button': sdlButton,
-      'down': pressed,
-      'x': _x,
-      'y': _y,
-    });
+    if (_sendInput({
+          'type': 'button',
+          'button': sdlButton,
+          'down': pressed,
+          'x': _x,
+          'y': _y,
+        }) &&
+        button == 1) {
+      _primaryMouseDown = pressed;
+    }
   }
 
   @override
@@ -614,7 +627,9 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
 
   @override
   void feedTouch(int id, int phase, int x, int y) {
-    if (!_inputGate.touch || _width == 0 || _height == 0) return;
+    if (!_inputGate.touch || _width == 0 || _height == 0 || _primaryMouseDown) {
+      return;
+    }
     if (phase == 0 ? _activeTouch != null : _activeTouch != id) return;
     final nextX = (x / _width).clamp(0.0, 1.0);
     final nextY = (y / _height).clamp(0.0, 1.0);
@@ -628,6 +643,12 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       _y = nextY;
       if (phase != 1) _activeTouch = phase == 0 ? id : null;
     }
+  }
+
+  void cancelTouch([int? id]) {
+    if (_activeTouch == null || (id != null && _activeTouch != id)) return;
+    _activeTouch = null;
+    _sendInput(const {'type': 'cancel-touch'});
   }
 
   @override
