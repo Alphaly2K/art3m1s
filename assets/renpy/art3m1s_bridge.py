@@ -223,6 +223,17 @@ class Bridge:
         original_draw = interface_type.draw_screen
         original_wait = interface_type.event_wait
         original_poll = interface_type.event_poll
+        reset_event = getattr(pygame, 'RENDERDEVICERESET', None)
+        paused_events = tuple(
+            value for name in (
+                'KEYDOWN', 'KEYUP', 'TEXTINPUT', 'TEXTEDITING', 'KEYMAPCHANGED',
+                'MOUSEMOTION', 'MOUSEBUTTONDOWN', 'MOUSEBUTTONUP', 'MOUSEWHEEL',
+                'JOYAXISMOTION', 'JOYBALLMOTION', 'JOYHATMOTION', 'JOYBUTTONDOWN', 'JOYBUTTONUP',
+                'CONTROLLERAXISMOTION', 'CONTROLLERBUTTONDOWN', 'CONTROLLERBUTTONUP',
+                'FINGERMOTION', 'FINGERDOWN', 'FINGERUP', 'MULTIGESTURE',
+                'RENDERDEVICERESET',
+            ) if (value := getattr(pygame, name, None)) is not None
+        )
         non_focusable = 0
         if sys.platform == 'darwin':
             # pygame exposes the flag as signed, but set_mode expects uint32.
@@ -289,12 +300,13 @@ class Bridge:
                         self.commands_ready.wait(timeout=0.1)
                     command = self.commands.popleft() if self.commands else None
                 if self.suspended:
-                    # Keep pumping SDL for display resets while the game is paused.
-                    reset_event = getattr(pygame, 'RENDERDEVICERESET', None)
-                    for event in pygame.event.get():
-                        if event.type == reset_event:
-                            interface.gl_context_objects_lost = True
-                            interface.display_reset = True
+                    # Leave game events queued for the resumed event loop.
+                    kinds = paused_events
+                    if self.wake_event is not None:
+                        kinds = (*kinds, self.wake_event)
+                    if any(event.type == reset_event for event in pygame.event.get(kinds)):
+                        interface.gl_context_objects_lost = True
+                        interface.display_reset = True
                 if command is not None:
                     try:
                         self.handle(interface, command)

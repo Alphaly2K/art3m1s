@@ -212,7 +212,13 @@ class RenpyBridgeTest(unittest.TestCase):
 
     def test_resume_defers_capture_until_the_reset_display_is_redrawn(self):
         module = load_bridge()
-        periodic, redraw, timeout, reset = range(1, 5)
+        periodic, redraw, timeout, reset, notification, no_event = range(1, 7)
+        sdl_events = []
+
+        def get_events(kinds=None):
+            selected = [event for event in sdl_events if kinds is None or event.type in kinds]
+            sdl_events[:] = [event for event in sdl_events if event not in selected]
+            return selected
 
         class Interface:
             timeout_time = None
@@ -221,7 +227,9 @@ class RenpyBridgeTest(unittest.TestCase):
             surftree = object()
             draw_screen = Mock()
             event_wait = Mock(side_effect=AssertionError('Unexpected SDL wait'))
-            event_poll = Mock(side_effect=AssertionError('Unexpected SDL poll'))
+
+            def event_poll(self):
+                return sdl_events.pop(0) if sdl_events else SimpleNamespace(type=no_event)
 
         interface = Interface()
         surface = Mock()
@@ -241,7 +249,7 @@ class RenpyBridgeTest(unittest.TestCase):
             mouse=SimpleNamespace(get_pos=Mock()),
             event=SimpleNamespace(
                 Event=lambda kind: SimpleNamespace(type=kind),
-                get=lambda kinds=None: [] if kinds else [SimpleNamespace(type=reset)],
+                get=get_events,
             ),
             time=SimpleNamespace(set_timer=Mock()),
             key=SimpleNamespace(get_mods=lambda: 0, set_mods=Mock()),
@@ -262,12 +270,17 @@ class RenpyBridgeTest(unittest.TestCase):
         install_event_hooks(module, bridge)
         bridge.handle(interface, {'type': 'suspend', 'suspended': True})
         bridge.handle(interface, {'type': 'frame'})
+        notices = [SimpleNamespace(type=notification, value=n) for n in (1, 2)]
+        sdl_events.extend([notices[0], SimpleNamespace(type=KEYDOWN),
+                           SimpleNamespace(type=reset), notices[1]])
         bridge.queue_command({'type': 'suspend', 'suspended': False})
 
         self.assertEqual(interface.event_poll().type, redraw)
         self.assertTrue(interface.display_reset)
         self.assertTrue(interface.gl_context_objects_lost)
         draw.screenshot.assert_not_called()
+        self.assertEqual([interface.event_poll(), interface.event_poll()], notices)
+        self.assertEqual(interface.event_poll().type, no_event)
 
         interface.display_reset = False
         interface.gl_context_objects_lost = False
@@ -347,7 +360,7 @@ class RenpyBridgeTest(unittest.TestCase):
             return SimpleNamespace(type=kind, **fields)
 
         def poll_sdl(kinds=None):
-            if kinds is not None:
+            if kinds == (periodic, redraw, time_event):
                 return []
             if cleanup.is_set():
                 raise RuntimeError('Paused event loop did not resume')
