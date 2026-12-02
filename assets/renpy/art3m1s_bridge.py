@@ -366,9 +366,9 @@ class Bridge:
 
     def queue_command(self, command):
         kind = command.get('type')
+        stops_playback = kind == 'quit' or (kind == 'suspend' and command.get('suspended') is True)
         with self.commands_ready:
-            if kind == 'suspend' and command.get('suspended') is True:
-                # Discard input the game has yet to receive at the focus boundary.
+            if stops_playback:
                 self.commands = deque(
                     pending for pending in self.commands if pending.get('type') not in INPUT_COMMANDS
                 )
@@ -377,7 +377,7 @@ class Bridge:
             self.commands.append(command)
             if kind == 'quit' or kind == 'suspend':
                 with self.translation_condition:
-                    self.translation_interrupted = kind == 'quit' or command.get('suspended') is True
+                    self.translation_interrupted = stops_playback
                     self.translation_condition.notify()
             self.commands_ready.notify()
         if wake and self.ready.is_set():

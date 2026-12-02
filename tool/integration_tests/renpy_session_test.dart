@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:art3m1s/controllers/ps5_game_sessions.dart';
+import 'package:art3m1s/engine/backends/renpy/renpy_engine_runtime.dart';
 import 'package:art3m1s/models/game_engine.dart';
 import 'package:art3m1s/models/game_entry.dart';
 import 'package:art3m1s/screens/player_screen.dart';
@@ -24,6 +25,8 @@ define config.save_directory = None
 define config.sound_buffer_size = 1024
 init python:
     import os
+    import threading
+    import time
     from pygame import KEYDOWN, KEYUP, K_b, MOUSEBUTTONDOWN, MOUSEBUTTONUP
     def record(event):
         with open(os.path.join(config.basedir, 'events.txt'), 'a') as output:
@@ -45,6 +48,16 @@ init python:
     renpy.audio.audio.pause_all = record_host_pause
     renpy.audio.audio.unpause_all = record_host_resume
     def tick():
+        hold = os.path.join(config.basedir, 'hold-for-quit')
+        if os.path.exists(hold):
+            os.unlink(hold)
+            record('holding for quit')
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline:
+                if all(thread.name != 'art3m1s-input' for thread in threading.enumerate()):
+                    record('quit received while held')
+                    break
+                time.sleep(0.01)
         record('tick')
         record('skipping' if renpy.is_skipping() else 'not skipping')
         record_music_position('audio')
@@ -96,6 +109,68 @@ Uint8List _sessionAudio() {
 
 void main() {
   final binding = LiveTestWidgetsFlutterBinding();
+  test(
+    'Ren’Py drops queued gameplay input when Host closes the game',
+    () async {
+      final sdk = Platform.environment['RENPY_TEST_SDK'];
+      if (sdk == null || sdk.isEmpty) {
+        throw StateError('Set RENPY_TEST_SDK to a native Ren’Py 8 SDK root.');
+      }
+      final project = Directory.systemTemp.createTempSync(
+        'art3m1s-renpy-quit-',
+      );
+      addTearDown(() => project.deleteSync(recursive: true));
+      File.fromUri(project.uri.resolve('game/script.rpy'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync(_fixture);
+      File.fromUri(
+        project.uri.resolve('game/session.wav'),
+      ).writeAsBytesSync(_sessionAudio());
+      // ignore: invalid_use_of_visible_for_testing_member
+      SharedPreferences.setMockInitialValues({
+        RenpyEngineRuntime.sdkPreferenceKey: sdk,
+      });
+      final runtime = RenpyEngineRuntime();
+      addTearDown(runtime.close);
+      await runtime.prepareProject(
+        projectPath: project.path,
+        isArchive: false,
+        environmentPatchEnabled: false,
+        platform: 'TEST',
+      );
+      expect(await runtime.loadProjectBytes(Uint8List(0)), isTrue);
+      final journal = File.fromUri(project.uri.resolve('events.txt'));
+      List<String> events() =>
+          journal.existsSync() ? journal.readAsLinesSync() : [];
+      Future<void> waitFor(String event) async {
+        final timer = Stopwatch()..start();
+        while (!events().contains(event) &&
+            timer.elapsed < const Duration(seconds: 6)) {
+          runtime.advanceAndRender(16);
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        expect(events(), contains(event));
+      }
+
+      await waitFor('start');
+      runtime.feedKey(65, true);
+      runtime.feedKey(65, false);
+      await waitFor('key');
+      File.fromUri(project.uri.resolve('hold-for-quit')).createSync();
+      await waitFor('holding for quit');
+      expect(runtime.isAcceptingInput, isTrue);
+      runtime.feedKey(66, true);
+      runtime.feedKey(66, false);
+      await runtime.close();
+      expect(
+        events(),
+        containsAllInOrder(['quit received while held', 'quit']),
+      );
+      expect(events(), isNot(contains('b down')));
+    },
+    skip: !Platform.isMacOS && !Platform.isLinux,
+  );
+
   testWidgets('Ren’Py stays resident through the menu and game switches', (
     tester,
   ) async {
