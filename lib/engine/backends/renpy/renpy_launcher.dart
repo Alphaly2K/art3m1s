@@ -29,18 +29,21 @@ final class RenpyLauncher {
       throw const RenpySdkRequired('找不到 renpy.py，请选择 Ren’Py SDK 根目录。');
     }
     final candidates = switch (Platform.operatingSystem) {
-      'macos' => ['py3-mac-universal/python'],
+      'macos' => [
+        'lib/py3-mac-universal/python',
+        'renpy.app/Contents/MacOS/python',
+      ],
       'windows' => [
-        'py3-windows-x86_64/python.exe',
-        'py3-windows-aarch64/python.exe',
+        'lib/py3-windows-x86_64/python.exe',
+        'lib/py3-windows-aarch64/python.exe',
       ],
       'linux' => [
-        'py3-linux-${Abi.current() == Abi.linuxArm64 ? 'aarch64' : 'x86_64'}/python',
+        'lib/py3-linux-${Abi.current() == Abi.linuxArm64 ? 'aarch64' : 'x86_64'}/python',
       ],
       _ => const <String>[],
     };
     for (final candidate in candidates) {
-      final python = File.fromUri(sdk.uri.resolve('lib/$candidate'));
+      final python = File.fromUri(sdk.uri.resolve(candidate));
       if (await python.exists()) {
         return (
           executable: python.path,
