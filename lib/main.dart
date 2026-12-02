@@ -6,6 +6,8 @@ import 'package:macos_window_utils/macos/ns_window_button_type.dart';
 import 'package:macos_window_utils/macos_window_utils.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'engine/backends/renpy/renpy_engine_runtime.dart'
+    show RenpyAppExitBinding;
 import 'engine/engine_runtime_factory.dart';
 import 'services/app_info.dart';
 import 'services/app_data_paths.dart';
@@ -30,8 +32,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// 任何情况下不要把真实 DSN 写进源码或提交记录。
 const String _sentryDsn = String.fromEnvironment('SENTRY_DSN');
 
+final class _Art3m1sBinding extends WidgetsFlutterBinding
+    with RenpyAppExitBinding {}
+
 void main(List<String> args) async {
-  WidgetsFlutterBinding.ensureInitialized();
+  _Art3m1sBinding();
   final isDesktop = Platform.isMacOS || Platform.isWindows || Platform.isLinux;
   if (isDesktop) {
     await windowManager.ensureInitialized();

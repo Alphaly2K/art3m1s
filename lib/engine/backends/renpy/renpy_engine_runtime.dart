@@ -701,14 +701,19 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       _sendInput({'type': 'text', 'text': text});
 }
 
-/// Flutter awaits app-exit observers in order. Request each Ren’Py shutdown
-/// before waiting for any child, including children whose player was removed.
+/// Reject new Ren’Py sessions throughout Flutter's app exit callbacks.
+mixin RenpyAppExitBinding on WidgetsBinding {
+  @override
+  Future<AppExitResponse> handleRequestAppExit() =>
+      RenpyEngineRuntime._appExit.duringExit(super.handleRequestAppExit);
+}
+
 final class _RenpyAppExit with WidgetsBindingObserver {
   final _sessions = <RenpyEngineRuntime>{};
-  bool _exiting = false;
+  int _exitRequests = 0;
 
   bool track(RenpyEngineRuntime runtime) {
-    if (_exiting) return false;
+    if (_exitRequests != 0) return false;
     if (_sessions.isEmpty) WidgetsBinding.instance.addObserver(this);
     _sessions.add(runtime);
     return true;
@@ -720,16 +725,22 @@ final class _RenpyAppExit with WidgetsBindingObserver {
     }
   }
 
-  @override
-  Future<AppExitResponse> didRequestAppExit() async {
-    _exiting = true;
+  Future<AppExitResponse> duringExit(
+    Future<AppExitResponse> Function() handleExit,
+  ) async {
+    _exitRequests++;
     try {
-      await Future.wait([
-        for (final runtime in _sessions.toList()) runtime.close(),
-      ]);
-      return AppExitResponse.exit;
+      return await handleExit();
     } finally {
-      _exiting = false;
+      _exitRequests--;
     }
   }
+
+  @override
+  Future<AppExitResponse> didRequestAppExit() => duringExit(() async {
+    await Future.wait([
+      for (final runtime in _sessions.toList()) runtime.close(),
+    ]);
+    return AppExitResponse.exit;
+  });
 }

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui' as ui show AppExitResponse, Image, PointerDeviceKind;
 
 import 'package:art3m1s/controllers/ps5_game_sessions.dart';
+import 'package:art3m1s/engine/backends/renpy/renpy_engine_runtime.dart';
 import 'package:art3m1s/engine/engine_runtime.dart';
 import 'package:art3m1s/models/game_engine.dart';
 import 'package:art3m1s/models/game_entry.dart';
@@ -19,6 +20,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _child = r'''#!/bin/sh
+touch "$3/started"
 if [ -e "$3/hold-startup" ]; then
     touch "$3/starting"
     while [ ! -e "$3/fail-startup" ]; do
@@ -65,7 +67,7 @@ done
 ''';
 
 void main() {
-  final binding = LiveTestWidgetsFlutterBinding();
+  final binding = _RenpyExitTestBinding();
   testWidgets('a frame decoded during pause cannot replace the game image', (
     tester,
   ) async {
@@ -388,6 +390,89 @@ void main() {
     }
   }, skip: !Platform.isMacOS && !Platform.isLinux);
 
+  testWidgets('app exit blocks the first Ren’Py child until it is cancelled', (
+    tester,
+  ) async {
+    final root = await _prepareSdk(binding);
+    final project = Directory.fromUri(root.uri.resolve('late/'));
+    File.fromUri(
+      project.uri.resolve('game/script.rpy'),
+    ).createSync(recursive: true);
+    File.fromUri(project.uri.resolve('resident')).createSync();
+
+    Widget player() => PlayerScreen(
+      gameId: 'late-launch',
+      projectPath: project.path,
+      source: GameSource.directory,
+      engine: GameEngineKind.renpy,
+      translationEnabled: false,
+      translationPatchPath: '',
+      environmentPatchEnabled: false,
+      addedAt: DateTime(2026),
+    );
+
+    final observer = _HeldExitObserver();
+    binding.addObserver(observer);
+    final launch = Completer<void>();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: FutureBuilder<void>(
+            future: launch.future,
+            builder: (_, snapshot) =>
+                snapshot.connectionState == ConnectionState.done
+                ? player()
+                : const SizedBox.shrink(),
+          ),
+        ),
+      ),
+    );
+
+    final exit = binding.handleRequestAppExit();
+    final blocked = find.text('引擎初始化失败（Ren’Py）');
+    bool hasFrame() => tester
+        .widgetList<RawImage>(find.byType(RawImage))
+        .any((image) => image.image != null);
+    Future<void> until(bool Function() check) async {
+      final clock = Stopwatch()..start();
+      while (!check() && clock.elapsed < const Duration(seconds: 3)) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+    }
+
+    try {
+      await observer.entered.future.timeout(const Duration(seconds: 2));
+      launch.complete();
+      await until(() => blocked.evaluate().isNotEmpty || hasFrame());
+      expect(blocked, findsOneWidget);
+      expect(hasFrame(), isFalse);
+      final started = File.fromUri(project.uri.resolve('started'));
+      expect(started.existsSync(), isFalse);
+
+      observer.release.complete();
+      expect(await exit, ui.AppExitResponse.cancel);
+      final retry = RenpyEngineRuntime();
+      addTearDown(retry.close);
+      await retry.initialize();
+      expect(retry.isInitialized, isTrue);
+      final bytes = await retry.prepareProject(
+        projectPath: project.path,
+        isArchive: false,
+        environmentPatchEnabled: false,
+        platform: 'TEST',
+      );
+      expect(await retry.loadProjectBytes(bytes!), isTrue);
+      expect(started.existsSync(), isTrue);
+    } finally {
+      if (!observer.release.isCompleted) observer.release.complete();
+      await exit;
+      binding.removeObserver(observer);
+      await binding.handleRequestAppExit();
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  }, skip: !Platform.isMacOS && !Platform.isLinux);
+
   testWidgets('app exit waits for resident and detached Ren’Py processes', (
     tester,
   ) async {
@@ -647,6 +732,21 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     }
   }, skip: !Platform.isMacOS && !Platform.isLinux);
+}
+
+final class _RenpyExitTestBinding extends LiveTestWidgetsFlutterBinding
+    with RenpyAppExitBinding {}
+
+final class _HeldExitObserver with WidgetsBindingObserver {
+  final entered = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<ui.AppExitResponse> didRequestAppExit() async {
+    entered.complete();
+    await release.future;
+    return ui.AppExitResponse.cancel;
+  }
 }
 
 Future<Directory> _prepareSdk(LiveTestWidgetsFlutterBinding binding) async {
