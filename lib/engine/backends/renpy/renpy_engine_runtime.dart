@@ -4,8 +4,7 @@ import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart'
-    show WidgetsBinding, WidgetsBindingObserver;
+import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../models/game_engine.dart';
@@ -705,42 +704,35 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
 mixin RenpyAppExitBinding on WidgetsBinding {
   @override
   Future<AppExitResponse> handleRequestAppExit() =>
-      RenpyEngineRuntime._appExit.duringExit(super.handleRequestAppExit);
+      RenpyEngineRuntime._appExit.handleRequest(super.handleRequestAppExit);
 }
 
-final class _RenpyAppExit with WidgetsBindingObserver {
+final class _RenpyAppExit {
   final _sessions = <RenpyEngineRuntime>{};
   int _exitRequests = 0;
 
   bool track(RenpyEngineRuntime runtime) {
     if (_exitRequests != 0) return false;
-    if (_sessions.isEmpty) WidgetsBinding.instance.addObserver(this);
     _sessions.add(runtime);
     return true;
   }
 
-  void untrack(RenpyEngineRuntime runtime) {
-    if (_sessions.remove(runtime) && _sessions.isEmpty) {
-      WidgetsBinding.instance.removeObserver(this);
-    }
-  }
+  void untrack(RenpyEngineRuntime runtime) => _sessions.remove(runtime);
 
-  Future<AppExitResponse> duringExit(
+  Future<AppExitResponse> handleRequest(
     Future<AppExitResponse> Function() handleExit,
   ) async {
     _exitRequests++;
     try {
-      return await handleExit();
+      final response = await handleExit();
+      if (response == AppExitResponse.exit) {
+        await Future.wait([
+          for (final runtime in _sessions.toList()) runtime.close(),
+        ]);
+      }
+      return response;
     } finally {
       _exitRequests--;
     }
   }
-
-  @override
-  Future<AppExitResponse> didRequestAppExit() => duringExit(() async {
-    await Future.wait([
-      for (final runtime in _sessions.toList()) runtime.close(),
-    ]);
-    return AppExitResponse.exit;
-  });
 }

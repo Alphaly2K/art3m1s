@@ -473,9 +473,7 @@ void main() {
     }
   }, skip: !Platform.isMacOS && !Platform.isLinux);
 
-  testWidgets('app exit waits for resident and detached Ren’Py processes', (
-    tester,
-  ) async {
+  testWidgets('cancelled exit keeps Ren’Py sessions', (tester) async {
     final root = await _prepareSdk(binding);
     GameEntry resident(String id) {
       final project = Directory.fromUri(root.uri.resolve('$id/'));
@@ -533,6 +531,24 @@ void main() {
       await activate(outgoing);
       await activate(active);
       expect(marker(outgoing, 'paused').existsSync(), isTrue);
+
+      final observer = _HeldExitObserver();
+      binding.addObserver(observer);
+      try {
+        exit = binding.handleRequestAppExit();
+        observer.release.complete();
+        expect(await exit, ui.AppExitResponse.cancel);
+        expect(marker(outgoing, 'quit-requested').existsSync(), isFalse);
+        expect(marker(active, 'quit-requested').existsSync(), isFalse);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+        await until(
+          marker(active, 'input-drained').existsSync,
+          'the active game still receives input after cancellation',
+        );
+      } finally {
+        binding.removeObserver(observer);
+      }
+
       var exitReady = false;
       exit = binding.handleRequestAppExit().then((response) {
         exitReady = true;

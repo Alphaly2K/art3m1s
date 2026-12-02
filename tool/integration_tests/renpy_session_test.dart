@@ -117,8 +117,11 @@ Uint8List _sessionAudio() {
   return bytes;
 }
 
+final class _RenpySessionTestBinding extends LiveTestWidgetsFlutterBinding
+    with RenpyAppExitBinding {}
+
 void main() {
-  final binding = LiveTestWidgetsFlutterBinding();
+  final binding = _RenpySessionTestBinding();
   test(
     'Ren’Py drops queued gameplay input when Host closes the game',
     () async {
