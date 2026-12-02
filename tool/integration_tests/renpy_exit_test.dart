@@ -10,6 +10,7 @@ import 'package:art3m1s/navigation/player_page_route.dart';
 import 'package:art3m1s/screens/player_screen.dart';
 import 'package:art3m1s/services/logger.dart';
 import 'package:art3m1s/shell/ps5_shell.dart';
+import 'package:art3m1s/widgets/ps5_player_menu.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -210,6 +211,60 @@ void main() {
       expect(marker('clicks').readAsLinesSync(), ['click']);
     } finally {
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await binding.handleRequestAppExit();
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  }, skip: !Platform.isMacOS && !Platform.isLinux);
+
+  testWidgets('Ren’Py can return home while waiting for its first image', (
+    tester,
+  ) async {
+    final root = await _prepareSdk(binding);
+    final project = Directory.fromUri(root.uri.resolve('loading/'));
+    File.fromUri(
+      project.uri.resolve('game/script.rpy'),
+    ).createSync(recursive: true);
+    File marker(String name) => File.fromUri(project.uri.resolve(name));
+    marker('hold-startup').createSync();
+    final game = GameEntry(
+      id: 'loading',
+      name: 'Loading game',
+      path: project.path,
+      source: GameSource.directory,
+      engine: GameEngineKind.renpy,
+      addedAt: DateTime(2026),
+    );
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(const ProviderScope(child: Ps5ShellApp()));
+    final scope = find.byType(Ps5GameSessionScope);
+    Ps5GameSessionScope sessions() => tester.widget<Ps5GameSessionScope>(scope);
+    try {
+      sessions().activate(game);
+      final deadline = Stopwatch()..start();
+      while (!marker('starting').existsSync() &&
+          deadline.elapsed < const Duration(seconds: 4)) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(marker('starting').existsSync(), isTrue);
+      expect(sessions().activeSessionId, game.id);
+
+      final menu = find.byType(Ps5PlayerMenu);
+      for (var attempt = 0; attempt < 2; attempt++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonStart);
+        await tester.pump();
+        expect(menu, findsOneWidget);
+        if (attempt == 0) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonStart);
+          await tester.pump();
+          expect(menu, findsNothing);
+        }
+      }
+      await tester.tap(find.byKey(const ValueKey('ps5-player-action-home')));
+      await tester.pump();
+      expect(sessions().activeSessionId, isNull);
+      expect(sessions().contains(game.id), isTrue);
+    } finally {
+      marker('fail-startup').createSync();
       await binding.handleRequestAppExit();
       await tester.pumpWidget(const SizedBox.shrink());
     }

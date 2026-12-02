@@ -1412,7 +1412,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _syncGameTicker();
     if (!open) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_closing && _sessionReadyToRun && !_ps5MenuOpen) {
+        if (mounted &&
+            !_closing &&
+            !_ps5MenuOpen &&
+            (_sessionReadyToRun ||
+                (_bridge is RenpyEngineRuntime &&
+                    widget.sessionState.isRunning))) {
           _gameFocusNode.requestFocus();
         }
       });
@@ -1669,6 +1674,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       });
     }
 
+    final hasGameFrame =
+        (_sharedTextureReady && _bridge.sharedTextureId != null) ||
+        _frameImage != null;
     final player = Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
@@ -1678,11 +1686,24 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             child: Stack(
               fit: StackFit.expand,
               children: [
-                if ((_sharedTextureReady && _bridge.sharedTextureId != null) ||
-                    _frameImage != null)
+                if (hasGameFrame ||
+                    (ps5BigScreen && _bridge is RenpyEngineRuntime))
                   ExcludeFocus(
                     excluding: _ps5MenuOpen,
-                    child: _buildCursorAwareGameView(),
+                    child: Focus(
+                      focusNode: _gameFocusNode,
+                      autofocus: true,
+                      onKeyEvent: (_, event) {
+                        final result = _handleKeyEvent(event);
+                        return _bridge is RenpyEngineRuntime ||
+                                _bridge is RnscripterEngineRuntime
+                            ? result
+                            : KeyEventResult.ignored;
+                      },
+                      child: hasGameFrame
+                          ? _buildCursorAwareGameView()
+                          : const Center(child: CircularProgressIndicator()),
+                    ),
                   )
                 else
                   const Center(child: CircularProgressIndicator()),
@@ -1855,107 +1876,95 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         final ox = (cw - dw) / 2;
         final oy = (ch - dh) / 2;
 
-        Widget gameInput = Focus(
-          focusNode: _gameFocusNode,
-          autofocus: true,
-          onKeyEvent: (_, event) {
-            final result = _handleKeyEvent(event);
-            if (_bridge is RenpyEngineRuntime ||
-                _bridge is RnscripterEngineRuntime) {
-              return result;
-            }
-            return KeyEventResult.ignored;
-          },
-          child: Listener(
-            behavior: HitTestBehavior.translucent,
-            onPointerHover: (event) {
-              if (!_twoFingerPointerRouting) {
-                _feedPointerPosition(event, ox, oy, scale);
-              }
-            },
-            onPointerMove: (event) {
-              if (touchpadEnabled && event.kind == PointerDeviceKind.touch) {
-                return;
-              }
-              if (event.kind == PointerDeviceKind.touch) {
-                _pointerPositions[event.pointer] = event.localPosition;
-                if (_twoFingerPointerRouting) {
-                  _handleTwoFingerMove();
-                  _feedTouch(event, 1, ox, oy, scale);
-                  return;
-                }
-              }
+        Widget gameInput = Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerHover: (event) {
+            if (!_twoFingerPointerRouting) {
               _feedPointerPosition(event, ox, oy, scale);
-              _feedTouch(event, 1, ox, oy, scale);
-              _syncPointerButtons(event.buttons);
-            },
-            onPointerDown: (event) {
-              if (touchpadEnabled && event.kind == PointerDeviceKind.touch) {
-                _gameFocusNode.requestFocus();
+            }
+          },
+          onPointerMove: (event) {
+            if (touchpadEnabled && event.kind == PointerDeviceKind.touch) {
+              return;
+            }
+            if (event.kind == PointerDeviceKind.touch) {
+              _pointerPositions[event.pointer] = event.localPosition;
+              if (_twoFingerPointerRouting) {
+                _handleTwoFingerMove();
+                _feedTouch(event, 1, ox, oy, scale);
                 return;
               }
-              if (event.kind == PointerDeviceKind.touch) {
-                _pointerPositions[event.pointer] = event.localPosition;
-                _activePointers.add(event.pointer);
-                _beginTwoFingerGesture();
-              }
+            }
+            _feedPointerPosition(event, ox, oy, scale);
+            _feedTouch(event, 1, ox, oy, scale);
+            _syncPointerButtons(event.buttons);
+          },
+          onPointerDown: (event) {
+            if (touchpadEnabled && event.kind == PointerDeviceKind.touch) {
               _gameFocusNode.requestFocus();
-              if (!_twoFingerPointerRouting) {
-                _feedPointerPosition(event, ox, oy, scale);
-                _syncPointerButtons(event.buttons, newPress: true);
-              }
-              _feedTouch(event, 0, ox, oy, scale);
-            },
-            onPointerUp: (event) {
-              if (touchpadEnabled && event.kind == PointerDeviceKind.touch) {
-                return;
-              }
-              final routed =
-                  event.kind == PointerDeviceKind.touch &&
-                  _twoFingerPointerRouting;
-              if (event.kind == PointerDeviceKind.touch) {
-                _endTwoFingerGesture();
-                _activePointers.remove(event.pointer);
-                _pointerPositions.remove(event.pointer);
-              }
-              if (!routed) {
-                _feedPointerPosition(event, ox, oy, scale);
-                _syncPointerButtons(event.buttons);
-              }
-              _feedTouch(event, 2, ox, oy, scale);
-              if (_activePointers.isEmpty) {
-                _twoFingerPointerRouting = false;
-              }
-            },
-            onPointerCancel: (event) {
-              if (touchpadEnabled && event.kind == PointerDeviceKind.touch) {
-                return;
-              }
-              if (event.kind == PointerDeviceKind.touch) {
-                _endTwoFingerGesture(cancelled: true);
-                _activePointers.remove(event.pointer);
-                _pointerPositions.remove(event.pointer);
-              }
-              _feedTouch(event, 2, ox, oy, scale);
-              _releasePointerButtons();
-              if (_activePointers.isEmpty) {
-                _twoFingerPointerRouting = false;
-              }
-            },
-            onPointerSignal: _handlePointerSignal,
-            child: Center(
-              child: SizedBox(
-                width: dw,
-                height: dh,
-                child:
-                    _bridge.hasActiveSharedTexture &&
-                        _bridge.sharedTextureId != null
-                    ? Texture(
-                        textureId: _bridge.sharedTextureId!,
-                        filterQuality: FilterQuality.medium,
-                      )
-                    : RawImage(image: _frameImage, fit: BoxFit.fill),
-              ),
+              return;
+            }
+            if (event.kind == PointerDeviceKind.touch) {
+              _pointerPositions[event.pointer] = event.localPosition;
+              _activePointers.add(event.pointer);
+              _beginTwoFingerGesture();
+            }
+            _gameFocusNode.requestFocus();
+            if (!_twoFingerPointerRouting) {
+              _feedPointerPosition(event, ox, oy, scale);
+              _syncPointerButtons(event.buttons, newPress: true);
+            }
+            _feedTouch(event, 0, ox, oy, scale);
+          },
+          onPointerUp: (event) {
+            if (touchpadEnabled && event.kind == PointerDeviceKind.touch) {
+              return;
+            }
+            final routed =
+                event.kind == PointerDeviceKind.touch &&
+                _twoFingerPointerRouting;
+            if (event.kind == PointerDeviceKind.touch) {
+              _endTwoFingerGesture();
+              _activePointers.remove(event.pointer);
+              _pointerPositions.remove(event.pointer);
+            }
+            if (!routed) {
+              _feedPointerPosition(event, ox, oy, scale);
+              _syncPointerButtons(event.buttons);
+            }
+            _feedTouch(event, 2, ox, oy, scale);
+            if (_activePointers.isEmpty) {
+              _twoFingerPointerRouting = false;
+            }
+          },
+          onPointerCancel: (event) {
+            if (touchpadEnabled && event.kind == PointerDeviceKind.touch) {
+              return;
+            }
+            if (event.kind == PointerDeviceKind.touch) {
+              _endTwoFingerGesture(cancelled: true);
+              _activePointers.remove(event.pointer);
+              _pointerPositions.remove(event.pointer);
+            }
+            _feedTouch(event, 2, ox, oy, scale);
+            _releasePointerButtons();
+            if (_activePointers.isEmpty) {
+              _twoFingerPointerRouting = false;
+            }
+          },
+          onPointerSignal: _handlePointerSignal,
+          child: Center(
+            child: SizedBox(
+              width: dw,
+              height: dh,
+              child:
+                  _bridge.hasActiveSharedTexture &&
+                      _bridge.sharedTextureId != null
+                  ? Texture(
+                      textureId: _bridge.sharedTextureId!,
+                      filterQuality: FilterQuality.medium,
+                    )
+                  : RawImage(image: _frameImage, fit: BoxFit.fill),
             ),
           ),
         );
