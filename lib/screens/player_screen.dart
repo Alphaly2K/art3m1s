@@ -1899,6 +1899,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           ),
         );
 
+        if (_bridge case final RenpyEngineRuntime runtime) {
+          gameInput = MouseRegion(
+            onEnter: (event) => _feedPointerPosition(event, ox, oy, scale),
+            onExit: (_) => runtime.leaveStage(),
+            child: gameInput,
+          );
+        }
+
         if (touchpadEnabled) {
           gameInput = MobileTouchpadSurface(
             onTap: _tapTouchpad,
@@ -2006,15 +2014,21 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     if (event.kind == PointerDeviceKind.mouse ||
         event.kind == PointerDeviceKind.trackpad) {
       _bridge.notifyMouseActivity();
-      if (_bridge is RnscripterEngineRuntime &&
-          !Rect.fromLTWH(
-            ox,
-            oy,
-            _stageW * scale,
-            _stageH * scale,
-          ).contains(event.localPosition)) {
-        _bridge.leaveStage();
-        return;
+      final insideStage = Rect.fromLTWH(
+        ox,
+        oy,
+        _stageW * scale,
+        _stageH * scale,
+      ).contains(event.localPosition);
+      if (!insideStage) {
+        switch (_bridge) {
+          case final RenpyEngineRuntime runtime:
+            runtime.leaveStage();
+            return;
+          case final RnscripterEngineRuntime runtime:
+            runtime.leaveStage();
+            return;
+        }
       }
     }
     final point = _stagePoint(event.localPosition, ox, oy, scale);

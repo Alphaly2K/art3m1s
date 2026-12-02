@@ -561,11 +561,18 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     _sendPointerPosition();
   }
 
+  void leaveStage() {
+    if (!_inputGate.mouseMove || _x < 0) return;
+    _x = _y = -1;
+    _hasPointerPosition = true;
+    _sendPointerPosition();
+  }
+
   void _sendPointerPosition() => _sendInput({'type': 'move', 'x': _x, 'y': _y});
 
   @override
   void feedMouseButton(int button, bool pressed) {
-    if (!_inputGate.mouseButtons) return;
+    if (!_inputGate.mouseButtons || (pressed && _x < 0)) return;
     final sdlButton = switch (button) {
       2 => 3,
       3 => 2,
@@ -642,7 +649,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
 
   @override
   void feedWheel(double deltaX, double deltaY) {
-    if (_inputGate.wheelToKeys) {
+    if (_inputGate.wheelToKeys && _x >= 0) {
       _sendInput({'type': 'wheel', 'x': deltaX.round(), 'y': deltaY.round()});
     }
   }

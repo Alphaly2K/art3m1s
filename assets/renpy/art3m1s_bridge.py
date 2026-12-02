@@ -18,6 +18,7 @@ from collections import deque
 
 HEADER = struct.Struct('<4sII')
 INPUT_COMMANDS = ('move', 'button', 'wheel', 'key', 'text')
+OUTSIDE_STAGE = (-1.0, -1.0)
 TEXT_TOKENS = re.compile(r'\{\{|\[\[|\{[^{}]*\}|\[[^\[\]]*\]|[\[{]')
 TEXT_TAGS = re.compile(r'\{\{|\{[^{}]*\}')
 CJK_TEXT = re.compile(r'[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff01-\uff60]+')
@@ -316,7 +317,8 @@ class Bridge:
         interface_type.event_wait = wait
         interface_type.event_poll = poll
         for event in (
-            'WINDOWHIDDEN', 'WINDOWMINIMIZED', 'WINDOWFOCUSLOST', 'WINDOWMOUSELEAVE',
+            'WINDOWHIDDEN', 'WINDOWMINIMIZED', 'WINDOWFOCUSLOST',
+            'WINDOWMOUSEENTER', 'WINDOWMOUSELEAVE',
         ):
             value = getattr(pygame, event, None)
             if value is not None:
@@ -555,7 +557,8 @@ class Bridge:
         position = tuple(float(command.get(axis, 0)) for axis in ('x', 'y'))
         if not all(math.isfinite(value) for value in position):
             raise ValueError('Non-finite pointer position')
-        self.position = tuple(max(0, min(1, value)) for value in position)
+        self.position = (position if position == OUTSIDE_STAGE else
+                         tuple(max(0, min(1, value)) for value in position))
         new_pos = self.pixel_position()
         return new_pos, tuple(new - old for new, old in zip(new_pos, old_pos))
 
@@ -579,6 +582,13 @@ class Bridge:
             return
         elif kind == 'move':
             pos, rel = self.move(command)
+            inside = self.position != OUTSIDE_STAGE
+            event = getattr(pygame, 'WINDOWMOUSEENTER' if inside else 'WINDOWMOUSELEAVE', None)
+            if event is not None:
+                if inside != getattr(interface, 'mouse_focused', True):
+                    self.queue_event(event)
+                if not inside and not self.buttons:
+                    return
             buttons = tuple(index in self.buttons for index in (1, 2, 3))
             self.queue_event(pygame.MOUSEMOTION, pos=pos, rel=rel, buttons=buttons, touch=False, which=0)
         elif kind == 'button':

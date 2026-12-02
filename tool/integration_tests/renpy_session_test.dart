@@ -76,6 +76,15 @@ init python:
                 record('mouse down' if event.type == MOUSEBUTTONDOWN else 'mouse up')
 screen probe():
     add InputProbe()
+    button:
+        xpos 0
+        ypos 72
+        xysize (48, 36)
+        background Solid('#444444')
+        hover_background Solid('#888888')
+        action Function(record, 'edge clicked')
+        hovered Function(record, 'edge hovered')
+        unhovered Function(record, 'edge unhovered')
     key 'K_a' action Function(record, 'key')
     key 'K_p' action Function(renpy.music.set_pause, True)
     key 'K_u' action Function(resume_script_music)
@@ -197,6 +206,8 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
     // ignore: invalid_use_of_visible_for_testing_member
     SharedPreferences.setMockInitialValues({'renpy_sdk_path': sdkRoot.path});
+    await binding.setSurfaceSize(const Size(900, 450));
+    addTearDown(() => binding.setSurfaceSize(null));
     final audio = _sessionAudio();
 
     GameEntry createGame(String id) {
@@ -386,6 +397,52 @@ void main() {
         'first game frame',
       );
       await inputBarrier(one);
+
+      final frameRect = tester.getRect(find.byType(RawImage).first);
+      final edge = Offset(frameRect.left + 4, frameRect.center.dy);
+      final margin = Offset(frameRect.left - 10, edge.dy);
+      expect(margin.dx, greaterThan(0));
+      final edgePointer = await tester.createGesture(
+        kind: PointerDeviceKind.mouse,
+      );
+      await edgePointer.addPointer(location: margin);
+      try {
+        await edgePointer.moveTo(edge);
+        await until(
+          () => read(one, 'edge hovered') == 1,
+          'edge button hovered',
+        );
+        await edgePointer.moveTo(margin);
+        await until(
+          () => read(one, 'edge unhovered') == 1,
+          'moving into the letterbox cleared Ren’Py hover',
+        );
+        final releases = read(one, 'mouse up');
+        await edgePointer.down(margin);
+        await edgePointer.up();
+        await inputBarrier(one);
+        expect(read(one, 'edge clicked'), 0);
+        expect(read(one, 'mouse up'), releases);
+        await edgePointer.moveTo(edge);
+        await until(() => read(one, 'edge hovered') == 2, 'pointer reentered');
+        await edgePointer.moveTo(Offset(-1, edge.dy));
+        await until(
+          () => read(one, 'edge unhovered') == 2,
+          'leaving the window cleared Ren’Py hover',
+        );
+        await edgePointer.moveTo(edge);
+        await until(() => read(one, 'edge hovered') == 3, 'pointer reentered');
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await expectPaused(one);
+        await edgePointer.moveTo(margin);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await until(
+          () => read(one, 'edge unhovered') == 3,
+          'resuming with the pointer outside cleared hover',
+        );
+      } finally {
+        await edgePointer.removePointer();
+      }
 
       await menu();
       expect(find.byType(Ps5PlayerMenu), findsOneWidget);
