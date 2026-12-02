@@ -146,6 +146,62 @@ void main() {
     },
   );
 
+  test(
+    'Ethornell detects system archives without claiming other ARC files',
+    () {
+      final root = Directory.systemTemp.createTempSync('art3m1s_ethornell_');
+      addTearDown(() => root.deleteSync(recursive: true));
+      Directory project(String name) =>
+          Directory.fromUri(root.uri.resolve('$name/'))..createSync();
+
+      final pack = project('pack');
+      File.fromUri(
+        pack.uri.resolve('SYSTEM.ARC'),
+      ).writeAsStringSync('PackFile    ');
+      File.fromUri(pack.uri.resolve('system.ini')).createSync();
+      final buriko = project('buriko');
+      File.fromUri(
+        buriko.uri.resolve('system.arc'),
+      ).writeAsStringSync('BURIKO ARC20');
+      final unrelated = project('unrelated');
+      File.fromUri(
+        unrelated.uri.resolve('system.arc'),
+      ).writeAsStringSync('Not an archive');
+      File.fromUri(
+        unrelated.uri.resolve('data.arc'),
+      ).writeAsStringSync('BURIKO ARC20');
+
+      expect(
+        GameImporter.discoverUnpackedProjects(
+          root.path,
+        ).map(GameImporter.normalizeLibraryPath),
+        unorderedEquals(
+          [pack.path, buriko.path].map(GameImporter.normalizeLibraryPath),
+        ),
+      );
+      for (final game in [pack, buriko]) {
+        expect(
+          GameImporter.resolveProjectEngine(
+            game.path,
+            isArchive: false,
+            declaredEngine: GameEngineKind.art3m1s,
+          ),
+          GameEngineKind.ethornell,
+        );
+      }
+      expect(
+        GameImporter.detectDirectoryEngine(unrelated.path),
+        GameEngineKind.art3m1s,
+      );
+
+      File.fromUri(pack.uri.resolve('data.pfs')).createSync();
+      expect(
+        GameImporter.detectDirectoryEngine(pack.path),
+        GameEngineKind.art3m1s,
+      );
+    },
+  );
+
   test('Ren’Py detects nested project scripts and keeps the selected root', () {
     final root = Directory.systemTemp.createTempSync('art3m1s_renpy_');
     addTearDown(() => root.deleteSync(recursive: true));

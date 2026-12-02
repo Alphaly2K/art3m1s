@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../engine/backends/ethornell/ethornell_installation.dart';
 import '../engine/backends/renpy/renpy_installation.dart';
 import '../engine/backends/rnscripter/rnscripter_installation.dart';
 import '../engine/backends/siglus/core_siglus_api.dart';
@@ -262,6 +263,7 @@ class GameImporter {
       var hasSena = false;
       var hasSiglus = false;
       var hasRnscripter = false;
+      var hasEthornell = false;
       try {
         final entries = dir.listSync(followLinks: false);
         if (RenpyInstallation.find(dir, entries) != null) {
@@ -272,6 +274,7 @@ class GameImporter {
         hasSena = _hasSenaStartup(entries);
         hasSiglus = _hasSiglusProject(dir, entries);
         hasRnscripter = RnscripterInstallation.detects(entries);
+        hasEthornell = EthornellInstallation.detects(entries);
         for (final entity in entries) {
           if (entity is File && _isSystemIniName(_basename(entity.path))) {
             hasSystemIni = true;
@@ -298,6 +301,7 @@ class GameImporter {
           hasStartupTjs ||
           hasSiglus ||
           hasRnscripter ||
+          hasEthornell ||
           rootXp3Count > 0 ||
           _hasKatzeStartup(dir)) {
         found.add(dir.path);
@@ -348,6 +352,7 @@ class GameImporter {
     var rootXp3Count = 0;
     var hasSiglus = false;
     var hasRnscripter = false;
+    var hasEthornell = false;
     try {
       final entries = directory.listSync(followLinks: false);
       if (RenpyInstallation.find(directory, entries) != null) {
@@ -365,6 +370,7 @@ class GameImporter {
       if (_hasSenaStartup(entries)) return GameEngineKind.sena;
       hasSiglus = _hasSiglusProject(directory, entries);
       hasRnscripter = RnscripterInstallation.detects(entries);
+      hasEthornell = EthornellInstallation.detects(entries);
       for (final entity in entries) {
         if (entity is! File) continue;
         final name = _basename(entity.path);
@@ -383,9 +389,10 @@ class GameImporter {
     } on FileSystemException {
       return GameEngineKind.art3m1s;
     }
-    if (hasSystemIni) return GameEngineKind.art3m1s;
+    if (hasSystemIni && !hasEthornell) return GameEngineKind.art3m1s;
     if (hasHcb) return GameEngineKind.rfvp;
     if (hasSiglus) return GameEngineKind.siglus;
+    if (hasEthornell) return GameEngineKind.ethornell;
     if (_hasKatzeStartup(directory)) return GameEngineKind.katze;
     if (hasDataXp3 || hasStartupTjs || rootXp3Count > 0) {
       return GameEngineKind.krkr;
@@ -407,7 +414,8 @@ class GameImporter {
     if (detected == GameEngineKind.siglus ||
         detected == GameEngineKind.sena ||
         detected == GameEngineKind.renpy ||
-        detected == GameEngineKind.rnscripter) {
+        detected == GameEngineKind.rnscripter ||
+        detected == GameEngineKind.ethornell) {
       return detected;
     }
     return declaredEngine ?? detected;

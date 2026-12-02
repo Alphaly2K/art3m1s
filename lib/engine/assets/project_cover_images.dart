@@ -175,6 +175,7 @@ Future<CoverImageCatalog> _scan(ProjectCoverImages source) async {
     GameEngineKind.art3m1s => RegExp(r'\.pfs(?:\.\d{3})?$'),
     GameEngineKind.sena => RegExp(r'\.pac$'),
     GameEngineKind.krkr => RegExp(r'\.xp3$'),
+    GameEngineKind.ethornell => RegExp(r'\.arc$'),
     GameEngineKind.katze => RegExp(r'\.int$'),
     GameEngineKind.rfvp => RegExp(r'\.bin$'),
     GameEngineKind.siglus ||
@@ -253,7 +254,8 @@ Future<CoverImageCatalog> _scan(ProjectCoverImages source) async {
         GameEngineKind.rfvp => _rfvpImages(archive, displayName),
         GameEngineKind.siglus ||
         GameEngineKind.renpy ||
-        GameEngineKind.rnscripter => null,
+        GameEngineKind.rnscripter ||
+        GameEngineKind.ethornell => null,
       };
       if (entries == null) {
         skipped.add(displayName);

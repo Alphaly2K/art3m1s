@@ -24,6 +24,7 @@ class EngineArchive {
       GameEngineKind.sena ||
       GameEngineKind.renpy ||
       GameEngineKind.rnscripter ||
+      GameEngineKind.ethornell ||
       GameEngineKind.katze => Future<List<String>>.value(const <String>[]),
     };
   }
@@ -44,6 +45,7 @@ class EngineArchive {
       GameEngineKind.sena ||
       GameEngineKind.renpy ||
       GameEngineKind.rnscripter ||
+      GameEngineKind.ethornell ||
       GameEngineKind.katze => Future<Uint8List?>.value(),
     };
   }

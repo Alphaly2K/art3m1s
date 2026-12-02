@@ -8,6 +8,7 @@ import 'backends/artemis/art3m1s_engine_runtime.dart';
 import 'backends/artemis/v2_caption_probe.dart';
 import 'backends/artemis/v2_sdk/artemis_flutter_session.dart';
 import 'backends/artemis/artemis_v2_engine_runtime.dart';
+import 'backends/ethornell/ethornell_engine_runtime.dart';
 import 'backends/krkr/krkr_engine_runtime.dart';
 import 'backends/renpy/renpy_engine_runtime.dart';
 import 'backends/rnscripter/rnscripter_engine_runtime.dart';
@@ -77,6 +78,7 @@ class EngineRuntimeFactory {
         onWindowAction: onWindowAction,
       ),
       GameEngineKind.sena => SenaEngineRuntime(),
+      GameEngineKind.ethornell => EthornellEngineRuntime(),
       GameEngineKind.katze => KatzeEngineRuntime(
         onWindowAction: onWindowAction,
         onDialogRequested: onDialogRequested,
@@ -117,6 +119,7 @@ class EngineRuntimeFactory {
       case GameEngineKind.katze:
       case GameEngineKind.renpy:
       case GameEngineKind.rnscripter:
+      case GameEngineKind.ethornell:
         return null;
     }
   }

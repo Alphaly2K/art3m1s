@@ -25,6 +25,7 @@ import '../engine/backends/artemis/artemis_v2_engine_runtime.dart';
 import '../engine/backends/katze/katze_engine_runtime.dart';
 import '../engine/backends/rfvp/rfvp_engine_runtime.dart';
 import '../engine/backends/renpy/renpy_engine_runtime.dart';
+import '../engine/backends/ethornell/ethornell_engine_runtime.dart';
 import '../engine/backends/rnscripter/rnscripter_engine_runtime.dart';
 import '../engine/backends/sena/sena_engine_runtime.dart';
 import '../engine/backends/siglus/siglus_engine_runtime.dart';
@@ -683,6 +684,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final wantsSharedTexture = switch (_bridge) {
       RenpyEngineRuntime() => false,
       RnscripterEngineRuntime runtime => runtime.supportsSharedTexture,
+      EthornellEngineRuntime runtime => runtime.supportsSharedTexture,
       _ =>
         _bridge is AsyncTextureRuntime ||
             Platform.isAndroid ||
@@ -1012,6 +1014,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       _canRunGame &&
       (_bridge is! RenpyEngineRuntime || _bridge.isAcceptingInput);
 
+  bool get _usesSessionInput =>
+      _bridge is RenpyEngineRuntime ||
+      _bridge is RnscripterEngineRuntime ||
+      _bridge is EthornellEngineRuntime;
+
   void _syncGameTicker() {
     final canRun = _canRunGame;
     final bridge = _bridge;
@@ -1019,9 +1026,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       bridge.setHostSuspended(!canRun);
     } else if (bridge is RnscripterEngineRuntime) {
       bridge.setHostSuspended(!canRun);
+    } else if (bridge is EthornellEngineRuntime) {
+      bridge.setHostSuspended(!canRun);
     }
-    if (!canRun &&
-        (bridge is RenpyEngineRuntime || bridge is RnscripterEngineRuntime)) {
+    if (!canRun && _usesSessionInput) {
       _twoFingerGesture.reset();
       if (_activePointers.isNotEmpty) _twoFingerPointerRouting = true;
       _wheelInput.clear();
@@ -2111,6 +2119,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           case final RnscripterEngineRuntime runtime:
             runtime.leaveStage();
             return;
+          case final EthornellEngineRuntime runtime:
+            runtime.leaveStage();
+            return;
         }
       }
     }
@@ -2189,7 +2200,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   /// 右键不在第二指落下时发出；等到抬起才判定是点按还是拖动。
   void _beginTwoFingerGesture() {
-    if (_bridge is RenpyEngineRuntime || _bridge is RnscripterEngineRuntime) {
+    if (_usesSessionInput) {
       if (!_canSendGameInput) {
         _twoFingerGesture.reset();
         _twoFingerPointerRouting = true;
@@ -2238,7 +2249,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   void _emitForwardedWheelKey(int vk) {
     if (_bridge.kind == GameEngineKind.rfvp ||
         _bridge.kind == GameEngineKind.renpy ||
-        _bridge.kind == GameEngineKind.rnscripter) {
+        _bridge.kind == GameEngineKind.rnscripter ||
+        _bridge.kind == GameEngineKind.ethornell) {
       _bridge.feedWheel(0, vk == WheelInputQueue.wheelUpKey ? 1 : -1);
       return;
     }
@@ -2252,7 +2264,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       if ((buttons & kSecondaryMouseButton) != 0) 2,
       if ((buttons & kMiddleMouseButton) != 0) 3,
     };
-    if (_bridge is RenpyEngineRuntime || _bridge is RnscripterEngineRuntime) {
+    if (_usesSessionInput) {
       if (newPress) {
         _cancelledPointerButtons.clear();
       } else {
@@ -2278,6 +2290,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   void _releasePointerButtons({bool suspending = false}) {
     final bridge = _bridge;
     if (bridge is RnscripterEngineRuntime) {
+      bridge.cancelPointerButtons();
+      _cancelledPointerButtons.addAll(_mouseButtonsDown);
+    } else if (bridge is EthornellEngineRuntime) {
       bridge.cancelPointerButtons();
       _cancelledPointerButtons.addAll(_mouseButtonsDown);
     } else if (suspending && bridge is RenpyEngineRuntime) {
@@ -2315,8 +2330,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
     final vk =
         _virtualKey(event.logicalKey) ??
-        (widget.engine == GameEngineKind.renpy ||
-                widget.engine == GameEngineKind.rnscripter
+        (_usesSessionInput
             ? switch (ps5InputAction(event.logicalKey)) {
                 Ps5InputAction.accept => 13,
                 Ps5InputAction.back => 27,
@@ -2327,7 +2341,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                 _ => null,
               }
             : null);
-    if (_bridge is RenpyEngineRuntime || _bridge is RnscripterEngineRuntime) {
+    if (_usesSessionInput) {
       if (!_canSendGameInput) {
         // Keep game keys from triggering Flutter shortcuts during handoff.
         return vk == null ? KeyEventResult.ignored : KeyEventResult.handled;

@@ -7,7 +7,8 @@ enum GameEngineKind {
   sena('sena', 'Sena / Softpal'),
   katze('katze', 'CatSystem2'),
   renpy('renpy', 'Ren’Py'),
-  rnscripter('rnscripter', 'RNScripter');
+  rnscripter('rnscripter', 'RNScripter'),
+  ethornell('ethornell', 'Ethornell / BGI');
 
   const GameEngineKind(this.id, this.label);
 
@@ -26,6 +27,7 @@ enum GameEngineKind {
       'katze' => GameEngineKind.katze,
       'renpy' => GameEngineKind.renpy,
       'rnscripter' => GameEngineKind.rnscripter,
+      'ethornell' => GameEngineKind.ethornell,
       _ => GameEngineKind.art3m1s,
     };
   }
@@ -63,7 +65,7 @@ enum GameEngineKind {
       GameSettingField.vndbId,
       GameSettingField.inputGate,
     },
-    GameEngineKind.sena => const {
+    GameEngineKind.sena || GameEngineKind.ethornell => const {
       GameSettingField.displayName,
       GameSettingField.cover,
       GameSettingField.vndbId,
