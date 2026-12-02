@@ -224,11 +224,15 @@ class RenpyBridgeTest(unittest.TestCase):
             timeout_time = None
             display_reset = False
             gl_context_objects_lost = False
+            pushed_event = None
             surftree = object()
             draw_screen = Mock()
             event_wait = Mock(side_effect=AssertionError('Unexpected SDL wait'))
 
             def event_poll(self):
+                if self.pushed_event is not None:
+                    event, self.pushed_event = self.pushed_event, None
+                    return event
                 return sdl_events.pop(0) if sdl_events else SimpleNamespace(type=no_event)
 
         interface = Interface()
@@ -268,6 +272,7 @@ class RenpyBridgeTest(unittest.TestCase):
         output = io.BytesIO()
         bridge = module.Bridge(renpy, pygame, output)
         install_event_hooks(module, bridge)
+        interface.pushed_event = SimpleNamespace(type=KEYDOWN)
         bridge.handle(interface, {'type': 'suspend', 'suspended': True})
         bridge.handle(interface, {'type': 'frame'})
         notices = [SimpleNamespace(type=notification, value=n) for n in (1, 2)]
@@ -284,6 +289,16 @@ class RenpyBridgeTest(unittest.TestCase):
 
         interface.display_reset = False
         interface.gl_context_objects_lost = False
+        interface.pushed_event = SimpleNamespace(type=reset)
+        bridge.handle(interface, {'type': 'suspend', 'suspended': True})
+        bridge.queue_command({'type': 'suspend', 'suspended': False})
+        self.assertEqual(interface.event_poll().type, redraw)
+        self.assertTrue(interface.display_reset)
+        self.assertTrue(interface.gl_context_objects_lost)
+        self.assertEqual(interface.event_poll().type, no_event)
+
+        interface.display_reset = False
+        interface.gl_context_objects_lost = False
         rgba = b'\x11\x22\x33\xff'
         with patch.object(module, 'rgba_pixels', return_value=(1, 1, rgba)):
             bridge.capture(interface)
@@ -291,8 +306,8 @@ class RenpyBridgeTest(unittest.TestCase):
             bridge.draw_revision += 1
             bridge.capture(interface)
         draw.screenshot.assert_called_once_with(interface.surftree)
-        self.assertEqual(output.getvalue(), module.HEADER.pack(b'RNS1', 0, 0)
-                         + module.HEADER.pack(b'RNR1', 0, 0)
+        pause_resume = module.HEADER.pack(b'RNS1', 0, 0) + module.HEADER.pack(b'RNR1', 0, 0)
+        self.assertEqual(output.getvalue(), pause_resume * 2
                          + module.HEADER.pack(b'RNP1', 1, 1) + rgba)
 
     def test_resume_superseded_by_a_queued_pause_does_not_restart_audio(self):

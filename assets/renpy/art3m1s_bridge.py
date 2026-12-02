@@ -304,7 +304,13 @@ class Bridge:
                     kinds = paused_events
                     if self.wake_event is not None:
                         kinds = (*kinds, self.wake_event)
-                    if any(event.type == reset_event for event in pygame.event.get(kinds)):
+                    events = pygame.event.get(kinds)
+                    # Ren’Py may have moved one event out of SDL's queue already.
+                    pushed = getattr(interface, 'pushed_event', None)
+                    if pushed is not None and pushed.type in kinds:
+                        interface.pushed_event = None
+                        events.append(pushed)
+                    if any(event.type == reset_event for event in events):
                         interface.gl_context_objects_lost = True
                         interface.display_reset = True
                 if command is not None:
