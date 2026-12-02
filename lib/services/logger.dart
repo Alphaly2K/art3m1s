@@ -89,8 +89,7 @@ class Log {
     final batch = _pendingFileWrites.toList();
     _pendingFileWrites.clear();
     try {
-      final dir = await getApplicationDocumentsDirectory();
-      final file = File('${dir.path}/art3m1s.log');
+      final file = await _currentLog();
       final sink = file.openWrite(
         mode: _fileStarted ? FileMode.append : FileMode.write,
       );
@@ -137,10 +136,17 @@ class Log {
     _notifier.value = 0;
   }
 
+  static Future<File> _currentLog() async {
+    // Automatic writes must not request access to Documents on macOS.
+    final dir = Platform.isMacOS
+        ? await getApplicationSupportDirectory()
+        : await getApplicationDocumentsDirectory();
+    return File('${dir.path}/art3m1s.log');
+  }
+
   static Future<void> _truncateCurrentLog() async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
-      final file = File('${dir.path}/art3m1s.log');
+      final file = await _currentLog();
       await file.writeAsString('');
     } catch (_) {}
   }
