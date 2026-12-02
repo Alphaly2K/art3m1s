@@ -21,6 +21,20 @@ INPUT_COMMANDS = ('move', 'button', 'wheel', 'key', 'text')
 TEXT_TOKENS = re.compile(r'\{\{|\[\[|\{[^{}]*\}|\[[^\[\]]*\]|[\[{]')
 
 
+def same_interpolations(substitutions, source, translation):
+    parse = getattr(substitutions, 'parse', None)
+    if parse is None:
+        parse = substitutions.formatter.parse
+
+    try:
+        source_fields = [field[1:] for field in parse(source) if field[1] is not None]
+        translated_fields = [field[1:] for field in parse(translation) if field[1] is not None]
+    except Exception:
+        # Ren'Py raises a plain Exception for an unclosed interpolation.
+        return False
+    return source_fields == translated_fields
+
+
 def hide_window_function(pygame):
     # The SDK can link SDL into its Python library or ship it separately.
     executable_dir = pathlib.Path(sys.executable).parent
@@ -316,9 +330,11 @@ class Bridge:
                 return text
             result = replies.get(ids.get(text))
             # Keep interpolation and text commands valid when replacing a line.
-            if result and TEXT_TOKENS.findall(result) == TEXT_TOKENS.findall(text):
-                return result
-            return text
+            if not result or TEXT_TOKENS.findall(result) != TEXT_TOKENS.findall(text):
+                return text
+            if '[' in text and not same_interpolations(self.renpy.substitutions, text, result):
+                return text
+            return result
 
         return [replace(text) for text in originals]
 

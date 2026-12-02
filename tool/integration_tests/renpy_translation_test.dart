@@ -15,7 +15,7 @@ const _game = r'''
 define config.screen_width = 320
 define config.screen_height = 180
 define config.save_directory = None
-default nickname = 'Lin'
+default nicknames = ['Lin']
 init python:
     import os
     config.quit_callbacks.append(lambda: record('quit'))
@@ -33,13 +33,14 @@ screen choice(items):
             textbutton item.caption action item.action
     key 'K_2' action items[1].action
 label start:
-    'Hello {i}[nickname]{/i}!'
+    'Hello {i}[nicknames[0]]{/i}!'
     menu:
         'First choice':
             $ record('first')
         'Second choice':
             $ record('second')
     'Stay {w=0.1} here.'
+    'Find [nicknames[0]].'
     'Awaiting pause.'
     'Awaiting quit.'
     $ renpy.pause(hard=True)
@@ -99,8 +100,9 @@ void main() {
       final patch = File.fromUri(root.uri.resolve('translation.json'))
         ..writeAsStringSync(
           jsonEncode({
-            'Hello {i}[nickname]{/i}!': '你好，{i}[nickname]{/i}！',
+            'Hello {i}[nicknames[0]]{/i}!': '你好，{i}[nicknames[0]]{/i}！',
             'Stay {w=0.1} here.': '停一下。',
+            'Find [nicknames[0]].': '找到 [nicknames[0]。',
           }),
         );
       // ignore: invalid_use_of_visible_for_testing_member
@@ -261,6 +263,8 @@ void main() {
       expect(events(root), isNot(contains('first')));
 
       await Future<void>.delayed(const Duration(milliseconds: 200));
+      pressKey(13);
+      await waitFor('say Find Lin.');
       pressKey(13);
       final late = await delayedRequests['Awaiting pause.']!.future.timeout(
         const Duration(seconds: 6),
