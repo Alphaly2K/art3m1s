@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 
 BRIDGE = Path(__file__).resolve().parents[2] / 'assets/renpy/art3m1s_bridge.py'
-KEYDOWN, KEYUP = range(100, 102)
+KEYDOWN, KEYUP, MOUSEBUTTONDOWN, MOUSEBUTTONUP = range(100, 104)
 
 
 def load_bridge():
@@ -48,9 +48,9 @@ class RenpyBridgeTest(unittest.TestCase):
                 ['Before pause', 'Second source'],
             )
 
-    def test_pause_cancels_held_keys_and_discards_pending_input(self):
+    def test_pause_cancels_held_keys_and_mouse_grab(self):
         module = load_bridge()
-        redraw, mouse_down, mouse_up, text_input = range(1, 5)
+        redraw, text_input = range(1, 3)
 
         def event(kind, **fields):
             return SimpleNamespace(type=kind, **fields)
@@ -64,6 +64,8 @@ class RenpyBridgeTest(unittest.TestCase):
         pygame = SimpleNamespace(
             KEYDOWN=KEYDOWN,
             KEYUP=KEYUP,
+            MOUSEBUTTONDOWN=MOUSEBUTTONDOWN,
+            MOUSEBUTTONUP=MOUSEBUTTONUP,
             display=SimpleNamespace(set_mode=Mock()),
             mouse=SimpleNamespace(get_pos=Mock()),
             event=SimpleNamespace(Event=event, clear=Mock(), get=lambda: []),
@@ -79,8 +81,6 @@ class RenpyBridgeTest(unittest.TestCase):
             KMOD_RSHIFT=128,
             KMOD_RALT=256,
             KMOD_RGUI=512,
-            MOUSEBUTTONDOWN=mouse_down,
-            MOUSEBUTTONUP=mouse_up,
             TEXTINPUT=text_input,
         )
         core = SimpleNamespace(
@@ -89,8 +89,12 @@ class RenpyBridgeTest(unittest.TestCase):
         )
         audio = Mock(lock=threading.RLock(), all_channels=[])
         skipping = Mock()
+        set_grab = Mock()
         renpy = SimpleNamespace(
-            display=SimpleNamespace(core=core, behavior=SimpleNamespace(skipping=skipping)),
+            display=SimpleNamespace(
+                core=core, behavior=SimpleNamespace(skipping=skipping),
+                focus=SimpleNamespace(set_grab=set_grab),
+            ),
             audio=SimpleNamespace(audio=audio),
         )
         output = io.BytesIO()
@@ -101,7 +105,10 @@ class RenpyBridgeTest(unittest.TestCase):
         bridge.queue_command({'type': 'key', 'scancode': ctrl, 'down': True})
         pressed = interface.event_poll()
         self.assertEqual((pressed.type, pressed.mod), (KEYDOWN, pygame.KMOD_LCTRL))
+        bridge.queue_command({'type': 'button', 'button': 1, 'down': True})
+        self.assertEqual(interface.event_poll().type, MOUSEBUTTONDOWN)
         bridge.handle(interface, {'type': 'key', 'scancode': ctrl, 'down': False})
+        bridge.handle(interface, {'type': 'button', 'button': 1, 'down': False})
         bridge.queue_command({'type': 'text', 'text': 'Before pause'})
         bridge.queue_command({'type': 'suspend', 'suspended': True})
 
@@ -113,6 +120,7 @@ class RenpyBridgeTest(unittest.TestCase):
         with patch.object(output, 'flush', side_effect=resume_after_pause):
             self.assertEqual(interface.event_poll().type, redraw)
             self.assertEqual(interface.event_poll(), event(text_input, text='After resume'))
+        set_grab.assert_called_once_with(None)
         skipping.assert_called_once_with(event(
             KEYUP, key=ctrl | (1 << 30), scancode=ctrl, mod=0, unicode='', repeat=False
         ))
@@ -144,6 +152,8 @@ class RenpyBridgeTest(unittest.TestCase):
         pygame = SimpleNamespace(
             KEYDOWN=KEYDOWN,
             KEYUP=KEYUP,
+            MOUSEBUTTONDOWN=MOUSEBUTTONDOWN,
+            MOUSEBUTTONUP=MOUSEBUTTONUP,
             display=SimpleNamespace(set_mode=Mock()),
             mouse=SimpleNamespace(get_pos=Mock()),
             event=SimpleNamespace(
@@ -221,6 +231,8 @@ class RenpyBridgeTest(unittest.TestCase):
         pygame = SimpleNamespace(
             KEYDOWN=KEYDOWN,
             KEYUP=KEYUP,
+            MOUSEBUTTONDOWN=MOUSEBUTTONDOWN,
+            MOUSEBUTTONUP=MOUSEBUTTONUP,
             NOEVENT=no_event,
             display=SimpleNamespace(set_mode=Mock()),
             mouse=SimpleNamespace(get_pos=Mock()),

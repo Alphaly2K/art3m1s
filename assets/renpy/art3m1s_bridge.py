@@ -183,11 +183,17 @@ class Bridge:
                         self.discard_pending_input = False
                     if not self.suspended and self.events:
                         event = self.events.popleft()
-                        # A pause may drop a queued release before Ren'Py sees it.
+                        # Track input Ren'Py has seen so pausing can cancel it.
                         if event.type == pygame.KEYDOWN:
                             self.scancodes.add(event.scancode)
                         elif event.type == pygame.KEYUP:
                             self.scancodes.discard(event.scancode)
+                        elif (event.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP)
+                              and event.button in (1, 2, 3)):
+                            if event.type == pygame.MOUSEBUTTONDOWN:
+                                self.buttons.add(event.button)
+                            else:
+                                self.buttons.discard(event.button)
                         interface.last_event = event
                         return event
                     if self.suspended and not self.commands:
@@ -483,7 +489,6 @@ class Bridge:
             down = bool(command.get('down'))
             if not down and button not in self.buttons:
                 return
-            (self.buttons.add if down else self.buttons.discard)(button)
             self.click(button, pos, down)
         elif kind == 'wheel':
             x, y = (int(command.get(axis, 0)) for axis in ('x', 'y'))
