@@ -26,7 +26,11 @@ if [ -e "$3/hold-startup" ]; then
 fi
 while IFS= read -r command; do
     case "$command" in
-        *'"type":"frame"'*) printf 'RNP1\001\000\000\000\001\000\000\000\377\000\000\377' ;;
+        *'"type":"frame"'*)
+            while [ -e "$3/gate-frames" ] && [ ! -e "$3/send-frame" ]; do sleep 0.02; done
+            if [ -e "$3/send-frame" ]; then rm "$3/send-frame"; fi
+            printf 'RNP1\001\000\000\000\001\000\000\000\377\000\000\377'
+            ;;
         *'"suspended":true'*)
             if [ ! -e "$3/resident" ]; then exit 17; fi
             touch "$3/paused"
@@ -54,6 +58,8 @@ void main() {
       project.uri.resolve('game/script.rpy'),
     ).createSync(recursive: true);
     File.fromUri(project.uri.resolve('resident')).createSync();
+    final gate = File.fromUri(project.uri.resolve('gate-frames'))..createSync();
+    final sendFrame = File.fromUri(project.uri.resolve('send-frame'));
 
     final image = find.descendant(
       of: find.byType(PlayerScreen),
@@ -88,6 +94,7 @@ void main() {
       ),
     );
     try {
+      sendFrame.createSync();
       await until(() => currentFrame() != null, 'the first frame appeared');
       final previousFrame = currentFrame();
       ui.Image? lateFrame;
@@ -99,6 +106,7 @@ void main() {
         lateFrame = decoded;
         binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       };
+      sendFrame.createSync();
       await until(() => lateFrame != null, 'another game frame was decoded');
       await tester.pump();
       expect(
@@ -107,12 +115,14 @@ void main() {
         reason: 'the late frame must not replace the last presented frame',
       );
       expect(lateFrame!.debugDisposed, isTrue);
+      gate.deleteSync();
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await until(
         () => currentFrame() != null && currentFrame() != previousFrame,
         'a fresh frame appeared after resume',
       );
     } finally {
+      if (gate.existsSync()) gate.deleteSync();
       ui.Image.onCreate = onImageCreate;
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await binding.handleRequestAppExit();
