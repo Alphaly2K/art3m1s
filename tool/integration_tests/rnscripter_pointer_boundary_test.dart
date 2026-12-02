@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:art3m1s/controllers/ps5_game_sessions.dart';
+import 'package:art3m1s/engine/backends/rnscripter/rnscripter_engine_runtime.dart';
+import 'package:art3m1s/engine/engine_runtime.dart';
 import 'package:art3m1s/models/game_engine.dart';
 import 'package:art3m1s/models/game_entry.dart';
 import 'package:art3m1s/shell/ps5_shell.dart';
@@ -141,4 +143,56 @@ end
     }
     fail('A letterbox click must miss and preserve the last stage position');
   });
+  test(
+    'RNScripter does not activate a hover button from suspended input',
+    () async {
+      final root = Directory.systemTemp.createTempSync('art3m1s-rns-hover-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      File('${root.path}/0.txt').writeAsStringSync('''*define
+selectcolor #ff0000,#00ff00
+game
+*start
+bg #112233,1
+csel "HHHHHH",*picked
+*customsel
+cselbtn 0,17,20,60
+getmouseover 17,17
+selectbtnwait %0
+if %0=17 cselgoto 0
+click
+end
+*picked
+bg #224466,1
+click
+end
+''');
+      final runtime = RnscripterEngineRuntime();
+      addTearDown(runtime.shutdown);
+      await runtime.initialize();
+      final script = await runtime.prepareProject(
+        projectPath: root.path,
+        isArchive: false,
+        environmentPatchEnabled: false,
+        platform: 'MACOS',
+      );
+      expect(runtime.loadProjectBytes(script!), isTrue);
+      final initial = runtime.advanceAndRender(0)!;
+      expect(initial.take(4), [0x11, 0x22, 0x33, 0xff]);
+
+      await runtime.setSessionState(EngineSessionState.frozen);
+      runtime.feedMouse(26, 63);
+      expect(runtime.advanceAndRender(16), isNull);
+      await runtime.setSessionState(EngineSessionState.active);
+      final resumed = runtime.advanceAndRender(0)!;
+      expect(resumed.take(4), [0x11, 0x22, 0x33, 0xff]);
+      expect(
+        resumed,
+        isNot(equals(initial)),
+        reason: 'The pointer still updates hover',
+      );
+
+      runtime.feedMouse(27, 63);
+      expect(runtime.advanceAndRender(0)!.take(4), [0x22, 0x44, 0x66, 0xff]);
+    },
+  );
 }

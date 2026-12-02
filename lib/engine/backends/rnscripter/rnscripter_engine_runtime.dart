@@ -93,7 +93,13 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
     if (_acceptsInput && _pointerMovePending) {
       _pointerMovePending = false;
       if (_inputGate.mouseMove) {
-        _api!.pointerMove?.call(_runtime, _pointerX, _pointerY);
+        final outside =
+            _pointerX < 0 ||
+            _pointerY < 0 ||
+            _pointerX >= _width ||
+            _pointerY >= _height;
+        final sync = _api!.syncPointer ?? (outside ? _api!.pointerMove : null);
+        sync?.call(_runtime, _pointerX, _pointerY);
       }
     }
   }
@@ -634,6 +640,13 @@ class _RnscripterApi {
             void Function(Pointer<Void>, int, int)
           >(move)
         : null;
+    const sync = 'arns_sync_pointer';
+    syncPointer = library.providesSymbol(sync)
+        ? library.lookupFunction<
+            Void Function(Pointer<Void>, Int32, Int32),
+            void Function(Pointer<Void>, int, int)
+          >(sync)
+        : null;
     if (library.providesSymbol(button) && library.providesSymbol(cancel)) {
       pointerButton = library
           .lookupFunction<
@@ -677,6 +690,7 @@ class _RnscripterApi {
   late final void Function(Pointer<Void>, bool)? setFullscreen;
   final void Function(Pointer<Void>, int, int) click;
   late final void Function(Pointer<Void>, int, int)? pointerMove;
+  late final void Function(Pointer<Void>, int, int)? syncPointer;
   late final void Function(Pointer<Void>, int, bool, int, int)? pointerButton;
   late final void Function(Pointer<Void>)? cancelPointerButtons;
   late final void Function(Pointer<Void>, bool)? wheel;
