@@ -6,7 +6,9 @@ import 'package:art3m1s/controllers/ps5_game_sessions.dart';
 import 'package:art3m1s/engine/backends/renpy/renpy_engine_runtime.dart';
 import 'package:art3m1s/models/game_engine.dart';
 import 'package:art3m1s/models/game_entry.dart';
+import 'package:art3m1s/providers/library_provider.dart';
 import 'package:art3m1s/screens/player_screen.dart';
+import 'package:art3m1s/services/storage_service.dart';
 import 'package:art3m1s/shell/ps5_shell.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -147,12 +149,34 @@ end
       }
     }
 
+    await binding.setSurfaceSize(const Size(1600, 1000));
+    addTearDown(() => binding.setSurfaceSize(null));
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await tester.pumpWidget(const ProviderScope(child: Ps5ShellApp()));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          libraryProvider.overrideWith((_) => _FixtureLibrary([renpy, rns])),
+        ],
+        child: const Ps5ShellApp(),
+      ),
+    );
+    final homeFocus = tester
+        .widget<Focus>(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is Focus &&
+                widget.focusNode?.debugLabel == 'PS5 home carousel',
+          ),
+        )
+        .focusNode!;
     try {
+      homeFocus.requestFocus();
+      await tester.pump();
       await activate(renpy);
       await until(visibleFrame, 'Ren’Py presented its first frame');
       held.createSync();
+      tester.widget<PlayerScreen>(find.byType(PlayerScreen)).onFreezeToHome!();
+      await until(() => homeFocus.hasFocus, 'the home carousel regained focus');
       await activate(rns);
       await until(
         () => events('pausing') == 1,
@@ -165,6 +189,9 @@ end
         reason:
             'RNScripter started before the old Ren’Py process acknowledged pause',
       );
+      await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonStart);
+      await settleInput();
+      expect(find.text('图形与显示'), findsNothing);
       held.deleteSync();
       await until(
         () async => await visibleColor() == 0x112233ff,
@@ -295,4 +322,10 @@ end
       await tester.pump(const Duration(milliseconds: 100));
     }
   });
+}
+
+final class _FixtureLibrary extends LibraryNotifier {
+  _FixtureLibrary(List<GameEntry> entries) : super(StorageService.instance) {
+    state = entries;
+  }
 }

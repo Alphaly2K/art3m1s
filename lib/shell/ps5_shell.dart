@@ -99,6 +99,7 @@ class _Ps5SessionHost extends StatefulWidget {
 class _Ps5SessionHostState extends State<_Ps5SessionHost> {
   final Ps5GameSessionRegistry _sessions = Ps5GameSessionRegistry();
   final _handoff = Ps5GameSessionHandoff();
+  final _homeFocus = FocusScopeNode(debugLabel: 'PS5 home');
 
   void _activate(GameEntry entry) {
     setState(() => _sessions.activate(entry));
@@ -107,10 +108,29 @@ class _Ps5SessionHostState extends State<_Ps5SessionHost> {
   void _freezeToHome(String gameId) {
     if (_sessions.activeSessionId != gameId) return;
     setState(() => _sessions.freezeToHome(gameId));
+    _restoreHomeFocus();
   }
 
   void _endSession(String gameId) {
+    final wasActive = _sessions.activeSessionId == gameId;
     setState(() => _sessions.remove(gameId));
+    if (wasActive) _restoreHomeFocus();
+  }
+
+  void _restoreHomeFocus() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          _sessions.activeSessionId == null &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        _homeFocus.requestFocus();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _homeFocus.dispose();
+    super.dispose();
   }
 
   @override
@@ -127,7 +147,12 @@ class _Ps5SessionHostState extends State<_Ps5SessionHost> {
             offstage: activeId != null,
             child: TickerMode(
               enabled: activeId == null,
-              child: _Ps5Home(onExitBigScreen: widget.onExitBigScreen),
+              child: FocusScope(
+                node: _homeFocus,
+                canRequestFocus: activeId == null,
+                descendantsAreFocusable: activeId == null,
+                child: _Ps5Home(onExitBigScreen: widget.onExitBigScreen),
+              ),
             ),
           ),
           for (final session in _sessions.sessions)
