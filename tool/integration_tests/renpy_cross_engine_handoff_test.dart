@@ -260,6 +260,8 @@ end
         () => events('resumed') == 3,
         'the final choice can resume after its own outstanding pause',
       );
+      expect(events('tab-down'), 1);
+      expect(events('tab-up'), 1);
     } finally {
       if (held.existsSync()) held.deleteSync();
       if (holdResume.existsSync()) holdResume.deleteSync();
