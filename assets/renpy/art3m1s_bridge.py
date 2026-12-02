@@ -182,8 +182,14 @@ class Bridge:
                         self.events.clear()
                         self.discard_pending_input = False
                     if not self.suspended and self.events:
-                        interface.last_event = self.events.popleft()
-                        return interface.last_event
+                        event = self.events.popleft()
+                        # A pause may drop a queued release before Ren'Py sees it.
+                        if event.type == pygame.KEYDOWN:
+                            self.scancodes.add(event.scancode)
+                        elif event.type == pygame.KEYUP:
+                            self.scancodes.discard(event.scancode)
+                        interface.last_event = event
+                        return event
                     if self.suspended and not self.commands:
                         self.commands_ready.wait(timeout=0.1)
                     command = self.commands.popleft() if self.commands else None
@@ -425,6 +431,7 @@ class Bridge:
             renpy.display.focus.set_grab(None)
             self.buttons.clear()
         for scancode in tuple(self.scancodes):
+            self.scancodes.remove(scancode)
             event = self.key_event(scancode, False)
             renpy.display.behavior.skipping(event)
         pygame.key.set_mods(pygame.key.get_mods() & (pygame.KMOD_NUM | pygame.KMOD_CAPS))
@@ -507,12 +514,14 @@ class Bridge:
     def key_event(self, scancode, down):
         pygame = self.pygame
         repeat = down and scancode in self.scancodes
-        (self.scancodes.add if down else self.scancodes.discard)(scancode)
         # USB keyboard scancodes 224 through 231 are the left/right modifiers.
         modifier_bits = (pygame.KMOD_LCTRL, pygame.KMOD_LSHIFT, pygame.KMOD_LALT,
                          pygame.KMOD_LGUI, pygame.KMOD_RCTRL, pygame.KMOD_RSHIFT,
                          pygame.KMOD_RALT, pygame.KMOD_RGUI)
-        modifiers = sum(bit for n, bit in enumerate(modifier_bits, 224) if n in self.scancodes)
+        modifiers = sum(bit for n, bit in enumerate(modifier_bits, 224)
+                        if n != scancode and n in self.scancodes)
+        if down and 224 <= scancode <= 231:
+            modifiers |= modifier_bits[scancode - 224]
         if 4 <= scancode <= 29:
             keycode = ord('a') + scancode - 4
         elif 30 <= scancode <= 56:

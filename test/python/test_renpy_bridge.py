@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 
 BRIDGE = Path(__file__).resolve().parents[2] / 'assets/renpy/art3m1s_bridge.py'
+KEYDOWN, KEYUP = range(100, 102)
 
 
 def load_bridge():
@@ -47,7 +48,7 @@ class RenpyBridgeTest(unittest.TestCase):
                 ['Before pause', 'Second source'],
             )
 
-    def test_pause_discards_pending_input_before_resume(self):
+    def test_pause_cancels_held_keys_and_discards_pending_input(self):
         module = load_bridge()
         redraw, mouse_down, mouse_up, text_input = range(1, 5)
 
@@ -61,6 +62,8 @@ class RenpyBridgeTest(unittest.TestCase):
             event_poll = Mock(side_effect=AssertionError('Unexpected SDL poll'))
 
         pygame = SimpleNamespace(
+            KEYDOWN=KEYDOWN,
+            KEYUP=KEYUP,
             display=SimpleNamespace(set_mode=Mock()),
             mouse=SimpleNamespace(get_pos=Mock()),
             event=SimpleNamespace(Event=event, clear=Mock(), get=lambda: []),
@@ -68,6 +71,14 @@ class RenpyBridgeTest(unittest.TestCase):
             key=SimpleNamespace(get_mods=lambda: 0, set_mods=Mock()),
             KMOD_NUM=1,
             KMOD_CAPS=2,
+            KMOD_LCTRL=4,
+            KMOD_LSHIFT=8,
+            KMOD_LALT=16,
+            KMOD_LGUI=32,
+            KMOD_RCTRL=64,
+            KMOD_RSHIFT=128,
+            KMOD_RALT=256,
+            KMOD_RGUI=512,
             MOUSEBUTTONDOWN=mouse_down,
             MOUSEBUTTONUP=mouse_up,
             TEXTINPUT=text_input,
@@ -77,12 +88,20 @@ class RenpyBridgeTest(unittest.TestCase):
             TIMEEVENT=6, PERIODIC_INTERVAL=50,
         )
         audio = Mock(lock=threading.RLock(), all_channels=[])
-        renpy = SimpleNamespace(display=SimpleNamespace(core=core), audio=SimpleNamespace(audio=audio))
+        skipping = Mock()
+        renpy = SimpleNamespace(
+            display=SimpleNamespace(core=core, behavior=SimpleNamespace(skipping=skipping)),
+            audio=SimpleNamespace(audio=audio),
+        )
         output = io.BytesIO()
         bridge = module.Bridge(renpy, pygame, output)
         install_event_hooks(module, bridge)
         interface = Interface()
-        bridge.click(4, (0, 0), False)
+        ctrl = 224
+        bridge.queue_command({'type': 'key', 'scancode': ctrl, 'down': True})
+        pressed = interface.event_poll()
+        self.assertEqual((pressed.type, pressed.mod), (KEYDOWN, pygame.KMOD_LCTRL))
+        bridge.handle(interface, {'type': 'key', 'scancode': ctrl, 'down': False})
         bridge.queue_command({'type': 'text', 'text': 'Before pause'})
         bridge.queue_command({'type': 'suspend', 'suspended': True})
 
@@ -94,6 +113,9 @@ class RenpyBridgeTest(unittest.TestCase):
         with patch.object(output, 'flush', side_effect=resume_after_pause):
             self.assertEqual(interface.event_poll().type, redraw)
             self.assertEqual(interface.event_poll(), event(text_input, text='After resume'))
+        skipping.assert_called_once_with(event(
+            KEYUP, key=ctrl | (1 << 30), scancode=ctrl, mod=0, unicode='', repeat=False
+        ))
         self.assertEqual(output.getvalue(), module.HEADER.pack(b'RNS1', 0, 0)
                          + module.HEADER.pack(b'RNR1', 0, 0))
 
@@ -120,6 +142,8 @@ class RenpyBridgeTest(unittest.TestCase):
 
         draw = SimpleNamespace(screenshot=Mock(side_effect=screenshot))
         pygame = SimpleNamespace(
+            KEYDOWN=KEYDOWN,
+            KEYUP=KEYUP,
             display=SimpleNamespace(set_mode=Mock()),
             mouse=SimpleNamespace(get_pos=Mock()),
             event=SimpleNamespace(
@@ -195,6 +219,8 @@ class RenpyBridgeTest(unittest.TestCase):
                 return event(no_event)
 
         pygame = SimpleNamespace(
+            KEYDOWN=KEYDOWN,
+            KEYUP=KEYUP,
             NOEVENT=no_event,
             display=SimpleNamespace(set_mode=Mock()),
             mouse=SimpleNamespace(get_pos=Mock()),
