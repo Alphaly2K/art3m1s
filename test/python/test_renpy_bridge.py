@@ -168,15 +168,14 @@ class RenpyBridgeTest(unittest.TestCase):
         self.assertEqual(output.getvalue(), module.HEADER.pack(b'RNS1', 0, 0)
                          + module.HEADER.pack(b'RNR1', 0, 0))
 
-    def test_resume_delivers_a_timeout_already_queued_by_renpy(self):
+    def test_resume_keeps_a_queued_timeout_in_order(self):
         module = load_bridge()
-        periodic, redraw, timeout = range(1, 4)
+        periodic, redraw, timeout, custom = range(1, 5)
         due = SimpleNamespace(type=timeout, deadline=1)
-        sdl_events = [SimpleNamespace(type=periodic), due, SimpleNamespace(type=timeout)]
+        notice = SimpleNamespace(type=custom)
+        sdl_events = [SimpleNamespace(type=periodic), due, notice]
 
         def get_events(kinds):
-            if isinstance(kinds, int):
-                kinds = (kinds,)
             found = [event for event in sdl_events if event.type in kinds]
             sdl_events[:] = [event for event in sdl_events if event.type not in kinds]
             return found
@@ -203,12 +202,12 @@ class RenpyBridgeTest(unittest.TestCase):
         bridge.clock = module.GameClock(time)
 
         bridge.set_suspended(interface, True)
-        self.assertEqual(sdl_events, [])
+        self.assertEqual(sdl_events, [due, notice])
         self.assertEqual(list(bridge.events), [])
         bridge.set_suspended(interface, False)
 
         self.assertEqual(list(bridge.events), [SimpleNamespace(type=redraw)])
-        self.assertEqual(sdl_events, [due])
+        self.assertEqual(sdl_events, [due, notice])
 
     def test_resume_defers_capture_until_the_reset_display_is_redrawn(self):
         module = load_bridge()

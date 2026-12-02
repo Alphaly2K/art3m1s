@@ -194,7 +194,6 @@ class Bridge:
         self.draw_revision = 0
         self.last_capture_revision = -1
         self.suspended = False
-        self.pending_timeout = None
         self.pending_mouse_leave = None
         self.events = deque()
         self.commands = deque()
@@ -529,10 +528,8 @@ class Bridge:
             timers = (core.PERIODIC, core.REDRAW, core.TIMEEVENT)
             for event in timers:
                 pygame.time.set_timer(event, 0)
-            # An expired deadline can already be queued with no timeout_time left.
-            self.pending_timeout = next((
-                event for event in pygame.event.get(timers) if event.type == core.TIMEEVENT
-            ), None)
+            # Leave queued timeouts in order. Ren’Py coalesces them when it resumes dispatch.
+            pygame.event.get((core.PERIODIC, core.REDRAW))
             self.release_inputs(interface)
         else:
             pygame.time.set_timer(core.PERIODIC, core.PERIODIC_INTERVAL)
@@ -549,9 +546,6 @@ class Bridge:
             self.last_capture_revision = self.draw_revision
             interface.force_redraw = True
             self.queue_event(core.REDRAW)
-            if self.pending_timeout is not None:
-                pygame.event.post(self.pending_timeout)
-                self.pending_timeout = None
 
     def release_inputs(self, interface):
         renpy = self.renpy
