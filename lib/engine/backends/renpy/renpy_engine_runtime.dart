@@ -256,7 +256,9 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     ]);
     if (command == null) return null;
     while (!_closed) {
-      if (_suspended) {
+      if (_appExit.launchBlockedUntil case final decision?) {
+        await Future.any([_stopping.future, decision]);
+      } else if (_suspended) {
         await (_activation ??= Completer<void>()).future;
       } else if (_playbackBarriers.isNotEmpty) {
         await Future.any([
@@ -710,6 +712,9 @@ mixin RenpyAppExitBinding on WidgetsBinding {
 final class _RenpyAppExit {
   final _sessions = <RenpyEngineRuntime>{};
   int _exitRequests = 0;
+  Completer<void>? _exitFinished;
+
+  Future<void>? get launchBlockedUntil => _exitFinished?.future;
 
   bool track(RenpyEngineRuntime runtime) {
     if (_exitRequests != 0) return false;
@@ -723,6 +728,7 @@ final class _RenpyAppExit {
     Future<AppExitResponse> Function() handleExit,
   ) async {
     _exitRequests++;
+    _exitFinished ??= Completer<void>();
     try {
       final response = await handleExit();
       if (response == AppExitResponse.exit) {
@@ -732,7 +738,10 @@ final class _RenpyAppExit {
       }
       return response;
     } finally {
-      _exitRequests--;
+      if (--_exitRequests == 0) {
+        _exitFinished!.complete();
+        _exitFinished = null;
+      }
     }
   }
 }

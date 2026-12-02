@@ -473,6 +473,61 @@ void main() {
     }
   }, skip: !Platform.isMacOS && !Platform.isLinux);
 
+  for (final response in ui.AppExitResponse.values) {
+    test(
+      'Ren’Py waits for a pending exit decision before launch (${response.name})',
+      () async {
+        final root = await _prepareSdk(binding);
+        final project = Directory.fromUri(root.uri.resolve('resolving/'));
+        File.fromUri(
+          project.uri.resolve('game/script.rpy'),
+        ).createSync(recursive: true);
+        final started = File.fromUri(project.uri.resolve('started'));
+        final runtime = RenpyEngineRuntime();
+        addTearDown(runtime.close);
+        final bytes = await runtime.prepareProject(
+          projectPath: project.path,
+          isArchive: false,
+          environmentPatchEnabled: false,
+          platform: 'TEST',
+        );
+        final listing = _HeldProjectListing(project);
+        final ioZone = Zone.current;
+        final loading = IOOverrides.runZoned(
+          () => runtime.loadProjectBytes(bytes!),
+          createDirectory: (path) => path == project.path
+              ? listing
+              : ioZone.run(() => Directory(path)),
+        );
+        final observer = _HeldExitObserver(response);
+        binding.addObserver(observer);
+        Future<ui.AppExitResponse>? exit;
+        try {
+          await listing.entered.future.timeout(const Duration(seconds: 2));
+          exit = binding.handleRequestAppExit();
+          await observer.entered.future.timeout(const Duration(seconds: 2));
+          listing.release.complete();
+          await expectLater(
+            loading.timeout(const Duration(milliseconds: 500)),
+            throwsA(isA<TimeoutException>()),
+          );
+          expect(started.existsSync(), isFalse);
+          observer.release.complete();
+          expect(await exit.timeout(const Duration(seconds: 3)), response);
+          final cancelled = response == ui.AppExitResponse.cancel;
+          expect(await loading.timeout(const Duration(seconds: 3)), cancelled);
+          expect(started.existsSync(), cancelled);
+        } finally {
+          if (!listing.release.isCompleted) listing.release.complete();
+          if (!observer.release.isCompleted) observer.release.complete();
+          binding.removeObserver(observer);
+          await exit;
+        }
+      },
+      skip: !Platform.isMacOS && !Platform.isLinux,
+    );
+  }
+
   testWidgets('cancelled exit keeps Ren’Py sessions', (tester) async {
     final root = await _prepareSdk(binding);
     GameEntry resident(String id) {
@@ -753,7 +808,34 @@ void main() {
 final class _RenpyExitTestBinding extends LiveTestWidgetsFlutterBinding
     with RenpyAppExitBinding {}
 
+final class _HeldProjectListing extends Fake implements Directory {
+  _HeldProjectListing(this.directory);
+
+  final Directory directory;
+  final entered = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Directory get absolute => this;
+
+  @override
+  String get path => directory.path;
+
+  @override
+  Stream<FileSystemEntity> list({
+    bool recursive = false,
+    bool followLinks = true,
+  }) async* {
+    entered.complete();
+    await release.future;
+    yield* directory.list(recursive: recursive, followLinks: followLinks);
+  }
+}
+
 final class _HeldExitObserver with WidgetsBindingObserver {
+  _HeldExitObserver([this.response = ui.AppExitResponse.cancel]);
+
+  final ui.AppExitResponse response;
   final entered = Completer<void>();
   final release = Completer<void>();
 
@@ -761,7 +843,7 @@ final class _HeldExitObserver with WidgetsBindingObserver {
   Future<ui.AppExitResponse> didRequestAppExit() async {
     entered.complete();
     await release.future;
-    return ui.AppExitResponse.cancel;
+    return response;
   }
 }
 
