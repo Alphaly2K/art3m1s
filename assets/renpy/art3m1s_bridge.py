@@ -195,6 +195,7 @@ class Bridge:
         self.last_capture_revision = -1
         self.suspended = False
         self.pending_timeout = None
+        self.pending_mouse_leave = None
         self.events = deque()
         self.commands = deque()
         self.discard_pending_input = False
@@ -266,6 +267,9 @@ class Bridge:
                     if self.discard_pending_input:
                         self.events.clear()
                         self.discard_pending_input = False
+                    if not self.suspended and self.pending_mouse_leave is not None:
+                        self.events.appendleft(self.pending_mouse_leave)
+                        self.pending_mouse_leave = None
                     if not self.suspended and self.events:
                         event = self.events.popleft()
                         # Track input Ren'Py has seen so pausing can cancel it.
@@ -536,7 +540,13 @@ class Bridge:
         pygame = self.pygame
         # Cancel held input without sending mouse-up actions to a game screen.
         if self.buttons:
-            renpy.display.focus.set_grab(None)
+            focus = renpy.display.focus
+            if self.position == OUTSIDE_STAGE and focus.get_grab() is not None:
+                # A leave preserves the displayable's focus while it has a grab.
+                leave = getattr(pygame, 'WINDOWMOUSELEAVE', None)
+                if leave is not None:
+                    self.pending_mouse_leave = pygame.event.Event(leave)
+            focus.set_grab(None)
             self.buttons.clear()
         for scancode in tuple(self.scancodes):
             self.scancodes.remove(scancode)

@@ -82,13 +82,14 @@ class RenpyBridgeTest(unittest.TestCase):
 
     def test_pause_cancels_held_keys_and_mouse_grab(self):
         module = load_bridge()
-        redraw, text_input = range(1, 3)
+        redraw, text_input, leave, motion = range(1, 5)
 
         def event(kind, **fields):
             return SimpleNamespace(type=kind, **fields)
 
         class Interface:
             timeout_time = None
+            mouse_focused = True
             draw_screen = Mock()
             event_wait = Mock(side_effect=AssertionError('Unexpected SDL wait'))
             event_poll = Mock(side_effect=AssertionError('Unexpected SDL poll'))
@@ -98,9 +99,11 @@ class RenpyBridgeTest(unittest.TestCase):
             KEYUP=KEYUP,
             MOUSEBUTTONDOWN=MOUSEBUTTONDOWN,
             MOUSEBUTTONUP=MOUSEBUTTONUP,
+            WINDOWMOUSELEAVE=leave,
+            MOUSEMOTION=motion,
             display=SimpleNamespace(set_mode=Mock()),
             mouse=SimpleNamespace(get_pos=Mock()),
-            event=SimpleNamespace(Event=event, get=lambda kinds=None: []),
+            event=SimpleNamespace(Event=event, get=lambda kinds=None: [], set_blocked=Mock()),
             time=SimpleNamespace(set_timer=Mock()),
             key=SimpleNamespace(get_mods=lambda: 0, set_mods=Mock()),
             KMOD_NUM=1,
@@ -125,7 +128,7 @@ class RenpyBridgeTest(unittest.TestCase):
         renpy = SimpleNamespace(
             display=SimpleNamespace(
                 core=core, behavior=SimpleNamespace(skipping=skipping),
-                focus=SimpleNamespace(set_grab=set_grab),
+                focus=SimpleNamespace(get_grab=lambda: object(), set_grab=set_grab),
             ),
             audio=SimpleNamespace(audio=audio),
         )
@@ -139,8 +142,13 @@ class RenpyBridgeTest(unittest.TestCase):
         self.assertEqual((pressed.type, pressed.mod), (KEYDOWN, pygame.KMOD_LCTRL))
         bridge.queue_command({'type': 'button', 'button': 1, 'down': True})
         self.assertEqual(interface.event_poll().type, MOUSEBUTTONDOWN)
+        bridge.queue_command({'type': 'move', 'x': -1, 'y': -1})
+        self.assertEqual(interface.event_poll().type, leave)
+        # A leave during a grab marks the mouse outside but keeps the displayable focused.
+        interface.mouse_focused = False
+        self.assertEqual(interface.event_poll().type, motion)
         bridge.handle(interface, {'type': 'key', 'scancode': ctrl, 'down': False})
-        bridge.handle(interface, {'type': 'button', 'button': 1, 'down': False})
+        bridge.handle(interface, {'type': 'button', 'button': 1, 'down': False, 'x': -1, 'y': -1})
         bridge.queue_command({'type': 'text', 'text': 'Before pause'})
         bridge.queue_command({'type': 'suspend', 'suspended': True})
 
@@ -150,6 +158,7 @@ class RenpyBridgeTest(unittest.TestCase):
                 bridge.queue_command({'type': 'text', 'text': 'After resume'})
 
         with patch.object(output, 'flush', side_effect=resume_after_pause):
+            self.assertEqual(interface.event_poll().type, leave)
             self.assertEqual(interface.event_poll().type, redraw)
             self.assertEqual(interface.event_poll(), event(text_input, text='After resume'))
         set_grab.assert_called_once_with(None)
