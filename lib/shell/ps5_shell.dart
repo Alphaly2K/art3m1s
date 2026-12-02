@@ -761,7 +761,12 @@ class _Ps5TopBarState extends State<_Ps5TopBar> {
                     tooltip: '退出大屏模式',
                     sound: Ps5UiSound.back,
                     onPressed: () {
-                      unawaited(widget.onExitBigScreen!());
+                      unawaited(
+                        LibraryActions.exitBigScreen(
+                          context,
+                          widget.onExitBigScreen!,
+                        ),
+                      );
                     },
                   ),
                   const SizedBox(width: 10),

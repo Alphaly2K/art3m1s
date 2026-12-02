@@ -39,6 +39,7 @@ class LibraryActions {
   // Library widgets can rebuild while launch is waiting on SDK or storage work.
   static final _playerLaunches = <NavigatorState>{};
   static final _latestBigScreenLaunch = Expando<Object>();
+  static final _bigScreenExit = Object();
 
   // ── 添加入口 ──────────────────────────────────────────────
 
@@ -594,6 +595,25 @@ class LibraryActions {
     }
   }
 
+  static Future<bool> exitBigScreen(
+    BuildContext context,
+    Future<bool> Function() exit,
+  ) async {
+    final navigator = Navigator.of(context, rootNavigator: true);
+    if (identical(_latestBigScreenLaunch[navigator], _bigScreenExit)) {
+      return false;
+    }
+    _latestBigScreenLaunch[navigator] = _bigScreenExit;
+    var exited = false;
+    try {
+      exited = await exit();
+      return exited;
+    } finally {
+      // A successful exit leaves the old navigator mounted during the animation.
+      if (!exited) _latestBigScreenLaunch[navigator] = null;
+    }
+  }
+
   void launch(GameEntry entry) {
     unawaited(_launch(entry));
   }
@@ -602,6 +622,7 @@ class LibraryActions {
     if (!context.mounted) return;
     final navigator = Navigator.of(context, rootNavigator: true);
     if (Ps5GameSessionScope.maybeOf(context) != null) {
+      if (identical(_latestBigScreenLaunch[navigator], _bigScreenExit)) return;
       final request = _latestBigScreenLaunch[navigator] = Object();
       await _prepareAndLaunch(
         entry,

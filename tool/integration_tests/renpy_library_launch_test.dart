@@ -10,6 +10,7 @@ import 'package:art3m1s/providers/library_provider.dart';
 import 'package:art3m1s/providers/settings_provider.dart';
 import 'package:art3m1s/screens/player_screen.dart';
 import 'package:art3m1s/services/storage_service.dart';
+import 'package:art3m1s/shell/ps5_shell.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -47,23 +48,7 @@ void main() {
       messenger.setMockMethodCallHandler(paths, (_) async => support.path);
       addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
 
-      final sdk = root.uri.resolve('sdk/');
-      File.fromUri(sdk.resolve('renpy.py')).createSync(recursive: true);
-      for (final platform in [
-        'mac-universal',
-        'linux-x86_64',
-        'linux-aarch64',
-      ]) {
-        final python = File.fromUri(sdk.resolve('lib/py3-$platform/python'))
-          ..createSync(recursive: true)
-          ..writeAsStringSync(_child);
-        final chmod = await Process.run('chmod', ['u+x', python.path]);
-        expect(chmod.exitCode, 0, reason: '${chmod.stderr}');
-      }
-      // ignore: invalid_use_of_visible_for_testing_member
-      SharedPreferences.setMockInitialValues({
-        'renpy_sdk_path': Directory.fromUri(sdk).path,
-      });
+      await _configureFakeSdk(root, executable: true);
 
       GameEntry createProject(String name) {
         final project = root.uri.resolve('$name/');
@@ -180,21 +165,7 @@ void main() {
     (tester) async {
       final root = Directory.systemTemp.createTempSync('art3m1s-renpy-choice-');
       addTearDown(() => root.deleteSync(recursive: true));
-      final sdk = root.uri.resolve('sdk/');
-      File.fromUri(sdk.resolve('renpy.py')).createSync(recursive: true);
-      for (final platform in [
-        'mac-universal',
-        'linux-x86_64',
-        'linux-aarch64',
-      ]) {
-        File.fromUri(
-          sdk.resolve('lib/py3-$platform/python'),
-        ).createSync(recursive: true);
-      }
-      // ignore: invalid_use_of_visible_for_testing_member
-      SharedPreferences.setMockInitialValues({
-        'renpy_sdk_path': Directory.fromUri(sdk).path,
-      });
+      await _configureFakeSdk(root);
 
       GameEntry game(String name) {
         final uri = root.uri.resolve('$name/');
@@ -265,17 +236,127 @@ void main() {
     },
     skip: !Platform.isMacOS && !Platform.isLinux,
   );
+
+  testWidgets(
+    'Big screen exit discards a delayed Ren’Py launch even if the window stays',
+    (tester) async {
+      final root = Directory.systemTemp.createTempSync('art3m1s-renpy-exit-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      await _configureFakeSdk(root, executable: true);
+      final support = Directory.fromUri(root.uri.resolve('support/'))
+        ..createSync();
+      File.fromUri(
+        support.uri.resolve('.storage-layout-v2'),
+      ).writeAsStringSync('2');
+      const paths = MethodChannel('plugins.flutter.io/path_provider');
+      final messenger = binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(paths, (_) async => support.path);
+      addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
+      await binding.setSurfaceSize(const Size(1600, 1000));
+      addTearDown(() => binding.setSurfaceSize(null));
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+
+      final project = root.uri.resolve('game-project/');
+      File.fromUri(
+        project.resolve('game/script.rpy'),
+      ).createSync(recursive: true);
+      final entry = GameEntry(
+        id: 'game-project',
+        name: 'Ren’Py game',
+        path: Directory.fromUri(project).path,
+        source: GameSource.directory,
+        engine: GameEngineKind.renpy,
+        addedAt: DateTime(2026),
+      );
+      final storage = _HeldStorage(library: [entry]);
+      final windowExit = Completer<bool>();
+      var exitRequested = false;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [storageServiceProvider.overrideWithValue(storage)],
+          child: Ps5ShellApp(
+            onExitBigScreen: () {
+              exitRequested = true;
+              return windowExit.future;
+            },
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 2100));
+
+      final play = find.text('Play');
+      final exit = find.byTooltip('退出大屏模式');
+      final players = find.byType(PlayerScreen, skipOffstage: false);
+      bool childMarked(String marker) =>
+          File.fromUri(project.resolve(marker)).existsSync();
+      Future<void> pumpUntil(bool Function() condition) async {
+        final clock = Stopwatch()..start();
+        while (!condition() && clock.elapsed < const Duration(seconds: 3)) {
+          await tester.pump(const Duration(milliseconds: 30));
+        }
+        expect(condition(), isTrue);
+      }
+
+      try {
+        await tester.tap(play);
+        await storage.requested.future.timeout(const Duration(seconds: 3));
+        await tester.tap(exit);
+        expect(exitRequested, isTrue);
+        storage.release.complete();
+        await tester.pump();
+        expect(players, findsNothing);
+
+        windowExit.complete(false);
+        await tester.pump();
+        expect(exit, findsOneWidget);
+        expect(players, findsNothing);
+
+        await tester.tap(play);
+        await pumpUntil(() => childMarked('started'));
+        expect(players, findsOneWidget);
+      } finally {
+        if (!storage.release.isCompleted) storage.release.complete();
+        if (!windowExit.isCompleted) windowExit.complete(false);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await pumpUntil(
+          () => !childMarked('started') || childMarked('stopped'),
+        );
+      }
+    },
+    skip: !Platform.isMacOS && !Platform.isLinux,
+  );
+}
+
+Future<void> _configureFakeSdk(
+  Directory root, {
+  bool executable = false,
+}) async {
+  final sdk = root.uri.resolve('sdk/');
+  File.fromUri(sdk.resolve('renpy.py')).createSync(recursive: true);
+  for (final platform in ['mac-universal', 'linux-x86_64', 'linux-aarch64']) {
+    final python = File.fromUri(sdk.resolve('lib/py3-$platform/python'))
+      ..createSync(recursive: true);
+    if (!executable) continue;
+    python.writeAsStringSync(_child);
+    final chmod = await Process.run('chmod', ['u+x', python.path]);
+    expect(chmod.exitCode, 0, reason: '${chmod.stderr}');
+  }
+  // ignore: invalid_use_of_visible_for_testing_member
+  SharedPreferences.setMockInitialValues({
+    'renpy_sdk_path': Directory.fromUri(sdk).path,
+  });
 }
 
 final class _HeldStorage extends Fake implements StorageService {
-  _HeldStorage({this.heldPath});
+  _HeldStorage({this.heldPath, this.library = const []});
 
   final String? heldPath;
+  final List<GameEntry> library;
   final requested = Completer<void>();
   final release = Completer<void>();
 
   @override
-  List<GameEntry> getLibrary() => [];
+  List<GameEntry> getLibrary() => library;
 
   @override
   Future<void> updateLastPlayed(String path, {GameEngineKind? engine}) async {
