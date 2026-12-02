@@ -64,7 +64,12 @@ while IFS= read -r command; do
             fi
             printf '%s\n' resumed >> "$3/events"
             printf 'RNR1\000\000\000\000\000\000\000\000'
-            if [ -e "$3/hold-first-frame" ] && [ -e "$3/unblock-startup" ]; then frame; fi
+            if [ -e "$3/hold-frame-after-resume" ]; then
+                while [ -e "$3/hold-frame-after-resume" ]; do sleep 0.02; done
+                frame
+            elif [ -e "$3/hold-first-frame" ] && [ -e "$3/unblock-startup" ]; then
+                frame
+            fi
             ;;
         *'"type":"key"'*)
             if [ -e "$3/drop-output" ]; then
@@ -478,6 +483,60 @@ void main() {
     runtime.setHostSuspended(false);
     expect(await loading.timeout(const Duration(seconds: 2)), isTrue);
     expect(runtime.advanceAndRender(0), [0, 255, 0, 255]);
+  }, skip: !Platform.isMacOS && !Platform.isLinux);
+
+  test('Ren’Py gives the first frame its own deadline after resume', () async {
+    final (:root, :prepare, :events, :until, started: _) = await _fixture();
+    final runtime = await prepare('game');
+    File marker(String name) => File.fromUri(root.uri.resolve('game/$name'));
+    marker('hold-first-frame').createSync();
+    final holdResume = marker('hold-resume')..createSync();
+    final holdFrame = marker('hold-frame-after-resume')..createSync();
+    var shortenDeadlines = false;
+    final timeouts = ZoneSpecification(
+      createTimer: (self, parent, zone, duration, callback) =>
+          parent.createTimer(
+            zone,
+            shortenDeadlines && duration == const Duration(seconds: 45)
+                ? const Duration(milliseconds: 600)
+                : duration,
+            callback,
+          ),
+    );
+    final loading = runZoned(
+      () => runtime.loadProjectBytes(Uint8List(0)),
+      zoneSpecification: timeouts,
+    );
+    loading.ignore();
+    try {
+      await until(() => events('game').contains('requested'));
+      runtime.setHostSuspended(true);
+      await runtime.waitForPlaybackToStop();
+      shortenDeadlines = true;
+      runZoned(
+        () => runtime.setHostSuspended(false),
+        zoneSpecification: timeouts,
+      );
+      await until(() => events('game').contains('resume-requested'));
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      holdResume.deleteSync();
+      await until(() => events('game').contains('resumed'));
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      holdFrame.deleteSync();
+
+      expect(await loading.timeout(const Duration(seconds: 3)), isTrue);
+      expect(events('game'), [
+        'requested',
+        'pending',
+        'paused',
+        'resume-requested',
+        'resumed',
+      ]);
+    } finally {
+      for (final hold in [holdResume, holdFrame]) {
+        if (hold.existsSync()) hold.deleteSync();
+      }
+    }
   }, skip: !Platform.isMacOS && !Platform.isLinux);
 
   test('Ren’Py waits for focus without expiring its first frame', () async {

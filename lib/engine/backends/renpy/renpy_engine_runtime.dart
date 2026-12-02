@@ -154,6 +154,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     // The bridge may have discarded a move that was still queued at pause.
     if (_hasPointerPosition && _inputGate.mouseMove) _sendPointerPosition();
     if (_startup != null) {
+      _startFirstFrameTimeout();
       _nextFrameAtMs = 0;
       _requestFrame();
     }
@@ -169,7 +170,6 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       }
       if (!_suspended && _send({'type': 'suspend', 'suspended': false})) {
         _sentSuspended = false;
-        _startFirstFrameTimeout();
         _resumeTimeout = Timer(
           _width == 0 ? _startupTimeout : const Duration(seconds: 10),
           () {
