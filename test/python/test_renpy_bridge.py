@@ -19,11 +19,20 @@ def load_bridge():
     return module
 
 
+def install_event_hooks(module, bridge):
+    with (
+        patch.object(module, 'hide_window_function'),
+        patch.object(bridge, 'install_translation'),
+        patch.object(threading.Thread, 'start'),
+    ):
+        bridge.install()
+
+
 class RenpyBridgeTest(unittest.TestCase):
     def test_translation_received_after_pause_keeps_original(self):
         module = load_bridge()
         output = io.BytesIO()
-        bridge = module.Bridge(None, None, output)
+        bridge = module.Bridge(None, None, output, translate=True)
         commands = io.BytesIO(
             b'{"type":"translation","id":1,"text":"Before pause"}\n'
             b'{"type":"suspend","suspended":true}\n'
@@ -71,8 +80,7 @@ class RenpyBridgeTest(unittest.TestCase):
         renpy = SimpleNamespace(display=SimpleNamespace(core=core), audio=SimpleNamespace(audio=audio))
         output = io.BytesIO()
         bridge = module.Bridge(renpy, pygame, output)
-        with patch.object(module, 'hide_window_function'), patch.object(threading.Thread, 'start'):
-            bridge.install()
+        install_event_hooks(module, bridge)
         interface = Interface()
         bridge.click(4, (0, 0), False)
         bridge.queue_command({'type': 'text', 'text': 'Before pause'})
@@ -135,8 +143,7 @@ class RenpyBridgeTest(unittest.TestCase):
         )
         output = io.BytesIO()
         bridge = module.Bridge(renpy, pygame, output)
-        with patch.object(module, 'hide_window_function'), patch.object(threading.Thread, 'start'):
-            bridge.install()
+        install_event_hooks(module, bridge)
         bridge.handle(interface, {'type': 'suspend', 'suspended': True})
         bridge.handle(interface, {'type': 'frame'})
         bridge.queue_command({'type': 'suspend', 'suspended': False})
@@ -164,7 +171,7 @@ class RenpyBridgeTest(unittest.TestCase):
         no_event, periodic, redraw, time_event, wake = range(5)
         paused_event_loop = threading.Event()
         cleanup = threading.Event()
-        post = Mock(return_value=False)
+        post = Mock(return_value=None)
 
         def event(kind, **fields):
             return SimpleNamespace(type=kind, **fields)
@@ -211,8 +218,7 @@ class RenpyBridgeTest(unittest.TestCase):
         )
         output = io.BytesIO()
         bridge = module.Bridge(renpy, pygame, output)
-        with patch.object(module, 'hide_window_function'), patch.object(threading.Thread, 'start'):
-            bridge.install()
+        install_event_hooks(module, bridge)
         bridge.wake_event = wake
         bridge.ready.set()
         interface = Interface()
