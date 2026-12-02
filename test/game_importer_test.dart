@@ -85,6 +85,21 @@ void main() {
       File.fromUri(
         plain.uri.resolve('02.txt'),
       ).writeAsStringSync('game\n*start\nend\n');
+      final utf8 = Directory.fromUri(root.uri.resolve('utf8/'))..createSync();
+      File.fromUri(utf8.uri.resolve('00.UTF')).writeAsStringSync('﻿*define\n');
+      File.fromUri(
+        utf8.uri.resolve('02.utf'),
+      ).writeAsStringSync('game\n*start\nend\n');
+      File.fromUri(utf8.uri.resolve('0.utf.txt')).writeAsStringSync('notes');
+      File.fromUri(utf8.uri.resolve('0.txt')).writeAsStringSync('notes');
+      final utf8Text = Directory.fromUri(root.uri.resolve('utf8text/'))
+        ..createSync();
+      File.fromUri(
+        utf8Text.uri.resolve('0.utf.txt'),
+      ).writeAsStringSync('*define\n');
+      File.fromUri(
+        utf8Text.uri.resolve('2.utf.txt'),
+      ).writeAsStringSync('game\n*start\nend\n');
       final encrypted = Directory.fromUri(root.uri.resolve('encrypted/'))
         ..createSync();
       File.fromUri(encrypted.uri.resolve('NSCRIPT.DAT')).writeAsBytesSync(
@@ -105,10 +120,12 @@ void main() {
         ).map(GameImporter.normalizeLibraryPath),
         unorderedEquals([
           GameImporter.normalizeLibraryPath(plain.path),
+          GameImporter.normalizeLibraryPath(utf8.path),
+          GameImporter.normalizeLibraryPath(utf8Text.path),
           GameImporter.normalizeLibraryPath(encrypted.path),
         ]),
       );
-      for (final game in [plain, encrypted]) {
+      for (final game in [plain, utf8, utf8Text, encrypted]) {
         expect(
           GameImporter.detectDirectoryEngine(game.path),
           GameEngineKind.rnscripter,

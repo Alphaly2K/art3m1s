@@ -1,7 +1,8 @@
 import 'dart:io';
 
 class RnscripterInstallation {
-  static final _numbered = RegExp(r'^\d{1,2}\.txt$');
+  static const _scriptSuffixes = ['utf', 'utf.txt', 'txt'];
+  static final _numbered = RegExp(r'^\d{1,2}\.(?:utf(?:\.txt)?|txt)$');
   static final _signature = RegExp(
     r'^\s*(\*define|\*start|game|nsa|ns2|setwindow|btndef|lsph?|textgosub)(?=[ \t,:;\r]|$)',
     multiLine: true,
@@ -29,8 +30,16 @@ class RnscripterInstallation {
     }
 
     try {
-      final plain = find('0.txt') ?? find('00.txt');
-      final entry = plain ?? find('nscript.dat');
+      File? numbered;
+      String? suffix;
+      for (final candidate in _scriptSuffixes) {
+        numbered = find('0.$candidate') ?? find('00.$candidate');
+        if (numbered != null) {
+          suffix = candidate;
+          break;
+        }
+      }
+      final entry = numbered ?? find('nscript.dat');
       if (entry == null) return false;
       var remaining = 256 * 1024;
       final matches = <String>{};
@@ -57,11 +66,12 @@ class RnscripterInstallation {
         }
       }
 
-      if (scan(entry, encrypted: plain == null)) return true;
-      if (plain != null) {
+      if (scan(entry, encrypted: suffix == null)) return true;
+      if (suffix != null) {
         for (var index = 1; index < 100 && remaining > 0; index++) {
           final part =
-              find('$index.txt') ?? (index < 10 ? find('0$index.txt') : null);
+              find('$index.$suffix') ??
+              (index < 10 ? find('0$index.$suffix') : null);
           if (part != null && scan(part, encrypted: false)) return true;
         }
       }
