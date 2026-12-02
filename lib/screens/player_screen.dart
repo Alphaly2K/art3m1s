@@ -1026,6 +1026,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
     if (!canRun &&
         (bridge is RenpyEngineRuntime || bridge is RnscripterEngineRuntime)) {
+      _twoFingerGesture.reset();
+      if (_activePointers.isNotEmpty) _twoFingerPointerRouting = true;
       _wheelInput.clear();
       _sessionHeldKeys.clear();
       _releasePointerButtons(suspending: true);
@@ -2176,6 +2178,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   /// 右键不在第二指落下时发出；等到抬起才判定是点按还是拖动。
   void _beginTwoFingerGesture() {
+    if (_bridge is RenpyEngineRuntime || _bridge is RnscripterEngineRuntime) {
+      if (!_canSendGameInput) {
+        _twoFingerGesture.reset();
+        _twoFingerPointerRouting = true;
+        return;
+      }
+      // A cancelled sequence stays routed here until all contacts are lifted.
+      if (_twoFingerPointerRouting && !_twoFingerGesture.active) return;
+    }
     if (_activePointers.length < 2) return;
     _twoFingerPointerRouting = true;
     _releasePointerButtons();

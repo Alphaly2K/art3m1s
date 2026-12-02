@@ -45,6 +45,7 @@ while IFS= read -r command; do
             fi
             ;;
         *'"type":"translation"'*) touch "$3/resume-frame-received" ;;
+        *'"type":"button"'*'"button":3'*'"down":true'*) printf 'right click\n' >> "$3/right-clicks" ;;
         *'"type":"button"'*'"down":true'*) printf 'click\n' >> "$3/clicks" ;;
         *'"type":"key"'*'"down":false'*) touch "$3/input-drained" ;;
         *'"type":"quit"'*)
@@ -139,7 +140,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     }
   }, skip: !Platform.isMacOS && !Platform.isLinux);
-  testWidgets('Ren’Py ignores clicks on the old image after resuming', (
+  testWidgets('Ren’Py drops stale clicks and gestures across pause', (
     tester,
   ) async {
     final previousPolicy = binding.framePolicy;
@@ -209,6 +210,33 @@ void main() {
       await until(marker('input-drained').existsSync, pump: false);
       expect(marker('input-drained').existsSync(), isTrue);
       expect(marker('clicks').readAsLinesSync(), ['click']);
+
+      final center = tester.getCenter(image.first);
+      final first = await tester.startGesture(center);
+      final second = await tester.startGesture(center + const Offset(8, 0));
+      marker('paused').deleteSync();
+      marker('input-drained').deleteSync();
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await until(marker('paused').existsSync, pump: false);
+      expect(marker('paused').existsSync(), isTrue);
+      final pausedFrame = currentFrame();
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await until(() => currentFrame() != pausedFrame, pump: true);
+      expect(currentFrame(), isNot(same(pausedFrame)));
+      await tester.pump();
+      await second.up();
+      await first.up();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+      await until(marker('input-drained').existsSync, pump: false);
+      expect(marker('input-drained').existsSync(), isTrue);
+      expect(marker('right-clicks').existsSync(), isFalse);
+
+      final nextFirst = await tester.startGesture(center);
+      final nextSecond = await tester.startGesture(center + const Offset(8, 0));
+      await nextSecond.up();
+      await nextFirst.up();
+      await until(marker('right-clicks').existsSync, pump: false);
+      expect(marker('right-clicks').readAsLinesSync(), ['right click']);
     } finally {
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await binding.handleRequestAppExit();
