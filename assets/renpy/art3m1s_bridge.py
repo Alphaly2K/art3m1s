@@ -19,12 +19,17 @@ from collections import deque
 HEADER = struct.Struct('<4sII')
 INPUT_COMMANDS = ('move', 'button', 'wheel', 'key', 'text')
 TEXT_TOKENS = re.compile(r'\{\{|\[\[|\{[^{}]*\}|\[[^\[\]]*\]|[\[{]')
+TEXT_TAGS = re.compile(r'\{\{|\{[^{}]*\}')
+CJK_TEXT = re.compile(r'[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff01-\uff60]+')
+CJK_FONT_ASSET = '__art3m1s_host_cjk.ttc'
+
+
+def interpolation_parser(substitutions):
+    return getattr(substitutions, 'parse', None) or substitutions.formatter.parse
 
 
 def same_interpolations(substitutions, source, translation):
-    parse = getattr(substitutions, 'parse', None)
-    if parse is None:
-        parse = substitutions.formatter.parse
+    parse = interpolation_parser(substitutions)
 
     try:
         source_fields = [field[1:] for field in parse(source) if field[1] is not None]
@@ -33,6 +38,69 @@ def same_interpolations(substitutions, source, translation):
         # Ren'Py raises a plain Exception for an unclosed interpolation.
         return False
     return source_fields == translated_fields
+
+
+def install_cjk_font(renpy):
+    if sys.platform != 'darwin':
+        return None
+    path = pathlib.Path('/System/Library/Fonts/STHeiti Light.ttc')
+    try:
+        with path.open('rb') as font:
+            if font.read(4) != b'ttcf':
+                return None
+    except OSError:
+        return None
+
+    load = renpy.loader.load
+
+    def load_with_cjk_font(name, *args, **kwargs):
+        if name == CJK_FONT_ASSET:
+            return path.open('rb')
+        return load(name, *args, **kwargs)
+
+    renpy.loader.load = load_with_cjk_font
+    return CJK_FONT_ASSET
+
+
+def font_for_cjk_literals(parse, text, font):
+    # Mask interpolation fields at their original offsets, including quoted keys.
+    masked = []
+    offset = 0
+    try:
+        for literal, expression, conversion, spec in parse(text):
+            raw_literal = literal.replace('[', '[[')
+            if not text.startswith(raw_literal, offset):
+                return text
+            masked.append(raw_literal)
+            offset += len(raw_literal)
+            if expression is not None:
+                length = len(expression) + 2
+                for part in (conversion, spec):
+                    if part is not None:
+                        length += len(part) + 1
+                end = offset + length
+                if not text.startswith('[' + expression, offset) or text[end - 1:end] != ']':
+                    return text
+                masked.append(' ' * length)
+                offset = end
+    except Exception:
+        return text
+    if offset != len(text):
+        return text
+
+    literal_text = TEXT_TAGS.sub(lambda match: ' ' * len(match[0]), ''.join(masked))
+    if '{' in literal_text:
+        return text
+
+    result = []
+    offset = 0
+    for match in CJK_TEXT.finditer(literal_text):
+        start, end = match.span()
+        result.append(text[offset:start])
+        result.append(f'{{font={font}}}{text[start:end]}{{/font}}')
+        offset = end
+    result.append(text[offset:])
+    return ''.join(result)
 
 
 def hide_window_function(pygame):
@@ -132,6 +200,7 @@ class Bridge:
         self.wake_event = None
         self.ready = threading.Event()
         self.translate = translate
+        self.cjk_font = None
         self.translation_condition = threading.Condition()
         self.translation_id = 0
         self.translation_pending = set()
@@ -258,6 +327,7 @@ class Bridge:
 
     def install_translation(self):
         renpy = self.renpy
+        self.cjk_font = install_cjk_font(renpy)
         character = renpy.character.ADVCharacter
         original_prefix_suffix = character.prefix_suffix
         original_menu = renpy.exports.display_menu
@@ -334,6 +404,9 @@ class Bridge:
                 return text
             if '[' in text and not same_interpolations(self.renpy.substitutions, text, result):
                 return text
+            if self.cjk_font and result != text and CJK_TEXT.search(result):
+                parse = interpolation_parser(self.renpy.substitutions)
+                return font_for_cjk_literals(parse, result, self.cjk_font)
             return result
 
         return [replace(text) for text in originals]

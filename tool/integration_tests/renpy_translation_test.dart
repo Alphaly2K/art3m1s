@@ -15,13 +15,13 @@ const _game = r'''
 define config.screen_width = 320
 define config.screen_height = 180
 define config.save_directory = None
-default nicknames = ['Lin']
+default nicknames = {'汉': 'Lin'}
 init python:
     import os
     config.quit_callbacks.append(lambda: record('quit'))
     def record(text):
         with open(os.path.join(config.basedir, 'events.txt'), 'a', encoding='utf-8') as output:
-            output.write(text + '\n')
+            output.write(renpy.filter_text_tags(text, deny=['font']) + '\n')
 screen say(who, what):
     on 'show' action Function(record, 'say ' + what)
     text what id 'what'
@@ -33,14 +33,14 @@ screen choice(items):
             textbutton item.caption action item.action
     key 'K_2' action items[1].action
 label start:
-    'Hello {i}[nicknames[0]]{/i}!'
+    "Hello {i}[nicknames['汉']]{/i}!"
     menu:
         'First choice':
             $ record('first')
         'Second choice':
             $ record('second')
-    'Stay {w=0.1} here.'
-    'Find [nicknames[0]].'
+    'Stay {b}here{/b}.'
+    "Find [nicknames['汉']]."
     'Awaiting pause.'
     'Awaiting quit.'
     $ renpy.pause(hard=True)
@@ -54,7 +54,7 @@ init python:
     import os
     def record(text):
         with open(os.path.join(config.basedir, 'events.txt'), 'a', encoding='utf-8') as output:
-            output.write(text + '\n')
+            output.write(renpy.filter_text_tags(text, deny=['font']) + '\n')
 screen say(who, what):
     on 'show' action Function(record, 'say ' + what)
     text what id 'what'
@@ -100,9 +100,9 @@ void main() {
       final patch = File.fromUri(root.uri.resolve('translation.json'))
         ..writeAsStringSync(
           jsonEncode({
-            'Hello {i}[nicknames[0]]{/i}!': '你好，{i}[nicknames[0]]{/i}！',
-            'Stay {w=0.1} here.': '停一下。',
-            'Find [nicknames[0]].': '找到 [nicknames[0]。',
+            "Hello {i}[nicknames['汉']]{/i}!": "你好，{i}[nicknames['汉']]{/i}！",
+            'Stay {b}here{/b}.': '停一下。',
+            "Find [nicknames['汉']].": "找到 [nicknames['汉']。",
           }),
         );
       // ignore: invalid_use_of_visible_for_testing_member
@@ -259,7 +259,7 @@ void main() {
       await waitFor('choices First choice|第二个选项');
       pressKey(50);
       await waitFor('second');
-      await waitFor('say Stay {w=0.1} here.');
+      await waitFor('say Stay {b}here{/b}.');
       expect(events(root), isNot(contains('first')));
 
       await Future<void>.delayed(const Duration(milliseconds: 200));

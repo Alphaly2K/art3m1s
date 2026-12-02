@@ -48,6 +48,38 @@ class RenpyBridgeTest(unittest.TestCase):
                 ['Before pause', 'Second source'],
             )
 
+    def test_cjk_fallback_wraps_only_literals_in_accepted_translations(self):
+        module = load_bridge()
+        output = io.BytesIO()
+        expression = "names['汉']"
+        field = '[' + expression + ']'
+
+        def parse(text):
+            if field in text:
+                first, last = text.split(field, 1)
+                yield first, expression, None, None
+                yield last, None, None, None
+            else:
+                yield text, None, None, None
+
+        renpy = SimpleNamespace(substitutions=SimpleNamespace(parse=parse))
+        bridge = module.Bridge(renpy, None, output, translate=True)
+        bridge.cjk_font = 'fixture.ttf'
+        source = 'Original {b}text{/b} ' + field + ' {a=链接}link{/a}.'
+        accepted = 'A {b}中文{/b} ' + field + ' {a=链接}测试{/a}.'
+        expected = ('A {b}{font=fixture.ttf}中文{/font}{/b} ' + field
+                    + ' {a=链接}{font=fixture.ttf}测试{/font}{/a}.')
+        controls = '还是 {w=0.1} 原文。'
+        unchanged = '保留原字体。'
+
+        def reply():
+            with bridge.translation_condition:
+                bridge.translation_replies.update({1: accepted, 2: '漏掉指令。', 3: unchanged})
+
+        with patch.object(output, 'flush', side_effect=reply):
+            self.assertEqual(bridge.translate_texts([source, controls, unchanged]),
+                             [expected, controls, unchanged])
+
     def test_pause_cancels_held_keys_and_mouse_grab(self):
         module = load_bridge()
         redraw, text_input = range(1, 3)
