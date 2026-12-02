@@ -27,6 +27,8 @@ while IFS= read -r command; do
             printf '%s\n' resumed >> "$3/events"
             printf 'RNR1\000\000\000\000\000\000\000\000'
             ;;
+        *'"type":"key","scancode":43,"down":true'*) printf '%s\n' tab-down >> "$3/events" ;;
+        *'"type":"key","scancode":43,"down":false'*) printf '%s\n' tab-up >> "$3/events" ;;
         *'"type":"quit"'*) exit 0 ;;
     esac
 done
@@ -173,6 +175,19 @@ end
       await until(
         () => events('resumed') == 1,
         'Ren’Py resumed after RNScripter',
+      );
+      await until(
+        () => FocusManager.instance.primaryFocus?.debugLabel == 'game-input',
+        'the resumed game regained keyboard focus',
+      );
+      final gameFocus = FocusManager.instance.primaryFocus;
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.tab);
+      expect(FocusManager.instance.primaryFocus, same(gameFocus));
+      await until(
+        () => events('tab-down') == 1 && events('tab-up') == 1,
+        'Tab press and release both went to the resumed game',
       );
 
       held.createSync();

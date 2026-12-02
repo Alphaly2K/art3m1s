@@ -1794,10 +1794,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         final ox = (cw - dw) / 2;
         final oy = (ch - dh) / 2;
 
-        Widget gameInput = KeyboardListener(
+        Widget gameInput = Focus(
           focusNode: _gameFocusNode,
           autofocus: true,
-          onKeyEvent: _handleKeyEvent,
+          onKeyEvent: (_, event) {
+            final result = _handleKeyEvent(event);
+            if (_bridge is RenpyEngineRuntime ||
+                _bridge is RnscripterEngineRuntime) {
+              return result;
+            }
+            return KeyEventResult.ignored;
+          },
           child: Listener(
             behavior: HitTestBehavior.translucent,
             onPointerHover: (event) {
