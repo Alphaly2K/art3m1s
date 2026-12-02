@@ -343,10 +343,10 @@ class Bridge:
                         if isinstance(enabled, bool):
                             with self.translation_condition:
                                 self.translate = enabled
-                                if not enabled:
-                                    self.translation_pending.clear()
-                                    self.translation_replies.clear()
-                                    self.translation_condition.notify()
+                                # A menu may have collected replies from the previous service.
+                                self.translation_pending.clear()
+                                self.translation_replies.clear()
+                                self.translation_condition.notify()
                         continue
                     if kind == 'translation':
                         ident = command.get('id')

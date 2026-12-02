@@ -506,7 +506,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     if (identical(service, previous)) return;
     final wasEnabled = _translationEnabled;
     _translation = service;
-    if (wasEnabled != _translationEnabled) _sendTranslationMode();
+    if (wasEnabled || _translationEnabled) _sendTranslationMode();
     for (final id in _pendingTranslations) {
       _replyToTranslation(id, null);
     }

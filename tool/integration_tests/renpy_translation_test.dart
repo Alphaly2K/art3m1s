@@ -58,10 +58,22 @@ screen say(who, what):
     on 'show' action Function(record, 'say ' + what)
     text what id 'what'
     key 'K_RETURN' action Return(True)
+screen choice(items):
+    on 'show' action Function(record, 'choices ' + '|'.join(item.caption for item in items))
+    vbox:
+        for item in items:
+            textbutton item.caption action item.action
+    key 'K_2' action items[1].action
 label start:
     'Awaiting pause.'
     'Translation enabled later.'
     'Translation disabled again.'
+    menu:
+        'First choice':
+            pass
+        'Second choice':
+            pass
+    'Next config.'
     $ renpy.pause(hard=True)
 ''';
 
@@ -101,6 +113,7 @@ void main() {
         for (final source in ['Awaiting pause.', 'Awaiting quit.'])
           source: Completer<({HttpResponse response, int id})>(),
       };
+      final replacementMenuRequested = Completer<void>();
       Future<void> respond(
         HttpResponse response,
         List<Map<String, Object?>> translations,
@@ -118,6 +131,11 @@ void main() {
         final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
         final input = jsonDecode(body['input'] as String) as Map;
         final segments = (input['segments'] as List).cast<Map>();
+        if (request.uri.path == '/replacement/responses') {
+          expect(segments.map((segment) => segment['text']), ['Second choice']);
+          replacementMenuRequested.complete();
+          return;
+        }
         if (request.uri.path == '/other/responses') {
           await respond(request.response, [
             for (final segment in segments)
@@ -298,6 +316,38 @@ void main() {
         active: live,
         project: otherRoot,
       );
+
+      final previousPatch = File.fromUri(root.uri.resolve('previous.json'))
+        ..writeAsStringSync(jsonEncode({'First choice': '旧配置的选项'}));
+      final nextPatch = File.fromUri(root.uri.resolve('next.json'))
+        ..writeAsStringSync(jsonEncode({'Next config.': '新配置的对白'}));
+      final nextService = await TextTranslationService.create(
+        settings: const TranslationSettings(mode: TranslationMode.patch),
+        patchPath: nextPatch.path,
+        cacheFile: File.fromUri(root.uri.resolve('next-cache.pb')),
+      );
+      addTearDown(nextService.dispose);
+      live.configureTranslation(
+        await TextTranslationService.create(
+          settings: TranslationSettings(
+            mode: TranslationMode.online,
+            endpoint: 'http://127.0.0.1:${server.port}/replacement/responses',
+            model: 'fixture',
+          ),
+          patchPath: previousPatch.path,
+          cacheFile: File.fromUri(root.uri.resolve('previous-cache.pb')),
+        ),
+      );
+      pressKey(13, active: live);
+      await replacementMenuRequested.future.timeout(const Duration(seconds: 4));
+      live.configureTranslation(nextService);
+      await waitFor(
+        'choices First choice|Second choice',
+        active: live,
+        project: otherRoot,
+      );
+      pressKey(50, active: live);
+      await waitFor('say 新配置的对白', active: live, project: otherRoot);
     },
   );
 }
