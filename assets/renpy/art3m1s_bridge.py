@@ -321,8 +321,13 @@ class Bridge:
 
                 if not self.suspended:
                     event = read(interface)
-                    if event.type != self.wake_event:
-                        return event
+                    with self.commands_ready:
+                        if self.discard_pending_input and event.type in paused_events:
+                            # Suspend may arrive while SDL is returning an event.
+                            # Let the paused loop discard input and retain device resets.
+                            interface.pushed_event = event
+                        elif event.type != self.wake_event:
+                            return event
 
         def wait(interface):
             return read_engine_event(interface, original_wait)

@@ -224,6 +224,7 @@ class RenpyBridgeTest(unittest.TestCase):
             display_reset = False
             gl_context_objects_lost = False
             pushed_event = None
+            after_poll = None
             surftree = object()
             draw_screen = Mock()
             event_wait = Mock(side_effect=AssertionError('Unexpected SDL wait'))
@@ -231,8 +232,12 @@ class RenpyBridgeTest(unittest.TestCase):
             def event_poll(self):
                 if self.pushed_event is not None:
                     event, self.pushed_event = self.pushed_event, None
-                    return event
-                return sdl_events.pop(0) if sdl_events else SimpleNamespace(type=no_event)
+                else:
+                    event = sdl_events.pop(0) if sdl_events else SimpleNamespace(type=no_event)
+                if self.after_poll is not None:
+                    callback, self.after_poll = self.after_poll, None
+                    callback()
+                return event
 
         interface = Interface()
         surface = Mock()
@@ -286,15 +291,22 @@ class RenpyBridgeTest(unittest.TestCase):
         self.assertEqual([interface.event_poll(), interface.event_poll()], notices)
         self.assertEqual(interface.event_poll().type, no_event)
 
-        interface.display_reset = False
-        interface.gl_context_objects_lost = False
-        interface.pushed_event = SimpleNamespace(type=reset)
-        bridge.handle(interface, {'type': 'suspend', 'suspended': True})
-        bridge.queue_command({'type': 'suspend', 'suspended': False})
-        self.assertEqual(interface.event_poll().type, redraw)
-        self.assertTrue(interface.display_reset)
-        self.assertTrue(interface.gl_context_objects_lost)
-        self.assertEqual(interface.event_poll().type, no_event)
+        def pause_during_poll():
+            bridge.queue_command({'type': 'suspend', 'suspended': True})
+            bridge.queue_command({'type': 'suspend', 'suspended': False})
+
+        for returned_event in (reset, KEYUP):
+            with self.subTest(returned_event=returned_event):
+                interface.display_reset = False
+                interface.gl_context_objects_lost = False
+                interface.pushed_event = SimpleNamespace(type=returned_event)
+                if returned_event == KEYUP:
+                    sdl_events.append(SimpleNamespace(type=reset))
+                interface.after_poll = pause_during_poll
+                self.assertEqual(interface.event_poll().type, redraw)
+                self.assertTrue(interface.display_reset)
+                self.assertTrue(interface.gl_context_objects_lost)
+                self.assertEqual(interface.event_poll().type, no_event)
 
         interface.display_reset = False
         interface.gl_context_objects_lost = False
@@ -306,7 +318,7 @@ class RenpyBridgeTest(unittest.TestCase):
             bridge.capture(interface)
         draw.screenshot.assert_called_once_with(interface.surftree)
         pause_resume = module.HEADER.pack(b'RNS1', 0, 0) + module.HEADER.pack(b'RNR1', 0, 0)
-        self.assertEqual(output.getvalue(), pause_resume * 2
+        self.assertEqual(output.getvalue(), pause_resume * 3
                          + module.HEADER.pack(b'RNP1', 1, 1) + rgba)
 
     def test_resume_superseded_by_a_queued_pause_does_not_restart_audio(self):
