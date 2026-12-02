@@ -502,6 +502,41 @@ void main() {
     }
   }, skip: !Platform.isMacOS && !Platform.isLinux);
 
+  test('Ren’Py closes a resumed child that stops sending frames', () async {
+    final (:root, :prepare, :events, :until, started: _) = await _fixture();
+    final runtime = await prepare('game');
+    var shortenFrameDeadline = false;
+    await runZoned(
+      () async {
+        expect(await runtime.loadProjectBytes(Uint8List(0)), isTrue);
+        runtime.setHostSuspended(true);
+        await runtime.waitForPlaybackToStop();
+        File.fromUri(root.uri.resolve('game/hold-first-frame')).createSync();
+
+        shortenFrameDeadline = true;
+        runtime.setHostSuspended(false);
+        await until(() => runtime.isAcceptingInput);
+        expect(runtime.advanceAndRender(0), isNull);
+        await until(() => events('game').contains('requested'));
+        await until(() => runtime.isExitRequested());
+        expect(
+          events('game'),
+          containsAllInOrder(['resumed', 'requested', 'quitting']),
+        );
+      },
+      zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, duration, callback) =>
+            parent.createTimer(
+              zone,
+              shortenFrameDeadline && duration == const Duration(seconds: 45)
+                  ? const Duration(milliseconds: 300)
+                  : duration,
+              callback,
+            ),
+      ),
+    );
+  }, skip: !Platform.isMacOS && !Platform.isLinux);
+
   test('Ren’Py reissues a first frame that arrived during pause', () async {
     final (:root, :prepare, :events, :until, started: _) = await _fixture();
     final runtime = await prepare('game');

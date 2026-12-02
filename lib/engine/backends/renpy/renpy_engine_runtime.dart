@@ -36,7 +36,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   String? _project;
   RenpyFrame? _latestFrame;
   Completer<void>? _startup;
-  Timer? _startupTimer;
+  Timer? _firstFrameTimer;
   bool _initialized = false;
   bool _closed = false;
   Future<bool>? _loading;
@@ -121,8 +121,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     _pendingTranslations.clear();
     _latestFrame = null;
     _completeResume();
-    _startupTimer?.cancel();
-    _startupTimer = null;
+    _cancelFirstFrameTimeout();
     final applied = _pauseApplied = Completer<void>();
     _playbackBarriers.add(applied.future);
     _pauseTimeout = Timer(
@@ -154,11 +153,9 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     if (!_playbackReady) return;
     // The bridge may have discarded a move that was still queued at pause.
     if (_hasPointerPosition && _inputGate.mouseMove) _sendPointerPosition();
-    if (_startup != null) {
-      _startFirstFrameTimeout();
-      _nextFrameAtMs = 0;
-      _requestFrame();
-    }
+    _startFirstFrameTimeout();
+    _nextFrameAtMs = 0;
+    _requestFrame();
   }
 
   Future<void> _resumeAfterPauses() async {
@@ -293,6 +290,8 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
             _width = frame.width;
             _height = frame.height;
             _finishStartup();
+          } else {
+            _cancelFirstFrameTimeout();
           }
         },
         onPaused: _completePause,
@@ -362,18 +361,26 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   }
 
   void _startFirstFrameTimeout() {
-    if (_startup == null) return;
-    _startupTimer ??= Timer(_startupTimeout, () {
-      _finishStartup(StateError('等待 Ren’Py 画面超时'));
+    _firstFrameTimer ??= Timer(_startupTimeout, () {
+      if (_startup != null) {
+        _finishStartup(StateError('等待 Ren’Py 画面超时'));
+      } else {
+        Log.warn('[Ren’Py] 等待恢复后画面超时');
+        unawaited(close());
+      }
     });
   }
 
+  void _cancelFirstFrameTimeout() {
+    _firstFrameTimer?.cancel();
+    _firstFrameTimer = null;
+  }
+
   void _finishStartup([Object? error]) {
+    _cancelFirstFrameTimeout();
     final startup = _startup;
     if (startup == null) return;
     _startup = null;
-    _startupTimer?.cancel();
-    _startupTimer = null;
     if (error != null) {
       startup.completeError(error);
     } else {
