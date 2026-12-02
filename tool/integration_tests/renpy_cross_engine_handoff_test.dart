@@ -256,14 +256,29 @@ end
         'the resident RNScripter player resumed and accepted new input',
       );
 
+      holdResume.createSync();
       await activate(renpy);
-      await until(() => events('resumed') == 2, 'Ren’Py took over again');
+      await until(
+        () => events('resume-requested') == 2,
+        'Ren’Py was asked to resume again',
+      );
       held.createSync();
       await activate(rns);
-      await until(() => events('pausing') == 3, 'Ren’Py is being paused');
+      holdResume.deleteSync();
+      await until(
+        () => events('resumed') == 2 && events('pausing') == 3,
+        'the superseded resume finished and Ren’Py received its next pause',
+      );
+      await clickFrame();
+      await settleInput();
+      expect(
+        await visibleColor(),
+        0x778899ff,
+        reason: 'a superseded resume must not release the new pause barrier',
+      );
       await activate(renpy);
       await settleInput();
-      expect(events('resumed'), 2);
+      expect(events('resume-requested'), 2);
       held.deleteSync();
       await until(
         () => events('resumed') == 3,
