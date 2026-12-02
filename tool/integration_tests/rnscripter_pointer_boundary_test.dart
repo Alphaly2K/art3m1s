@@ -121,6 +121,16 @@ end
     await expectGlyphColor(0x00ff00ff, 'Letterbox must clear hover');
     await mouse.moveTo(inside);
     await expectGlyphColor(0xff0000ff, 'The visible choice is highlighted');
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    await mouse.moveTo(margin);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await expectGlyphColor(
+      0x00ff00ff,
+      'Resume clears hover after a stage exit',
+    );
+    await mouse.moveTo(inside);
+    await expectGlyphColor(0xff0000ff, 'The visible choice is highlighted');
     await mouse.moveTo(Offset(-1, inside.dy));
     await expectGlyphColor(0x00ff00ff, 'Window exit must clear hover');
     await mouse.down(margin);

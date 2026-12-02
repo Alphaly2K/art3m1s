@@ -30,6 +30,7 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
   int _height = 0;
   int _pointerX = 0;
   int _pointerY = 0;
+  bool _pointerMovePending = false;
   bool _framePending = false;
   bool _hasRenderedFrame = false;
   int _surfaceEpoch = 0;
@@ -87,7 +88,14 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
 
   void _syncPause() {
     if (_paused) _leftPressed = false;
-    if (_runtime != nullptr) _api!.setPaused(_runtime, _paused);
+    if (_runtime == nullptr) return;
+    _api!.setPaused(_runtime, _paused);
+    if (_acceptsInput && _pointerMovePending) {
+      _pointerMovePending = false;
+      if (_inputGate.mouseMove) {
+        _api!.pointerMove?.call(_runtime, _pointerX, _pointerY);
+      }
+    }
   }
 
   @override
@@ -192,6 +200,7 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
     _height = 0;
     _pointerX = 0;
     _pointerY = 0;
+    _pointerMovePending = false;
     _leftPressed = false;
   }
 
@@ -465,7 +474,11 @@ class RnscripterEngineRuntime extends UnsupportedEngineRuntime {
     if (!_inputGate.mouseMove) return;
     _pointerX = x;
     _pointerY = y;
-    if (_acceptsInput) _api!.pointerMove?.call(_runtime, x, y);
+    if (_acceptsInput) {
+      _api!.pointerMove?.call(_runtime, x, y);
+    } else if (_paused) {
+      _pointerMovePending = true;
+    }
   }
 
   void leaveStage() => feedMouse(-1, -1);
