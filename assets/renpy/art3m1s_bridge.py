@@ -193,6 +193,7 @@ class Bridge:
         self.draw_revision = 0
         self.last_capture_revision = -1
         self.suspended = False
+        self.pending_timeout = None
         self.events = deque()
         self.commands = deque()
         self.discard_pending_input = False
@@ -498,9 +499,13 @@ class Bridge:
         self.clock.set_suspended(suspended)
         if suspended:
             audio.pause_all()
-            for event in (core.PERIODIC, core.REDRAW, core.TIMEEVENT):
+            timers = (core.PERIODIC, core.REDRAW, core.TIMEEVENT)
+            for event in timers:
                 pygame.time.set_timer(event, 0)
-            pygame.event.clear((core.PERIODIC, core.REDRAW, core.TIMEEVENT))
+            # An expired deadline can already be queued with no timeout_time left.
+            self.pending_timeout = next((
+                event for event in pygame.event.get(timers) if event.type == core.TIMEEVENT
+            ), None)
             self.release_inputs(interface)
         else:
             pygame.time.set_timer(core.PERIODIC, core.PERIODIC_INTERVAL)
@@ -517,6 +522,9 @@ class Bridge:
             self.last_capture_revision = self.draw_revision
             interface.force_redraw = True
             self.queue_event(core.REDRAW)
+            if self.pending_timeout is not None:
+                pygame.event.post(self.pending_timeout)
+                self.pending_timeout = None
 
     def release_inputs(self, interface):
         renpy = self.renpy

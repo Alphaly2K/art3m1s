@@ -100,7 +100,7 @@ class RenpyBridgeTest(unittest.TestCase):
             MOUSEBUTTONUP=MOUSEBUTTONUP,
             display=SimpleNamespace(set_mode=Mock()),
             mouse=SimpleNamespace(get_pos=Mock()),
-            event=SimpleNamespace(Event=event, clear=Mock(), get=lambda: []),
+            event=SimpleNamespace(Event=event, get=lambda kinds=None: []),
             time=SimpleNamespace(set_timer=Mock()),
             key=SimpleNamespace(get_mods=lambda: 0, set_mods=Mock()),
             KMOD_NUM=1,
@@ -159,6 +159,48 @@ class RenpyBridgeTest(unittest.TestCase):
         self.assertEqual(output.getvalue(), module.HEADER.pack(b'RNS1', 0, 0)
                          + module.HEADER.pack(b'RNR1', 0, 0))
 
+    def test_resume_delivers_a_timeout_already_queued_by_renpy(self):
+        module = load_bridge()
+        periodic, redraw, timeout = range(1, 4)
+        due = SimpleNamespace(type=timeout, deadline=1)
+        sdl_events = [SimpleNamespace(type=periodic), due, SimpleNamespace(type=timeout)]
+
+        def get_events(kinds):
+            if isinstance(kinds, int):
+                kinds = (kinds,)
+            found = [event for event in sdl_events if event.type in kinds]
+            sdl_events[:] = [event for event in sdl_events if event.type not in kinds]
+            return found
+
+        interface = SimpleNamespace(timeout_time=None)
+        core = SimpleNamespace(
+            PERIODIC=periodic, REDRAW=redraw, TIMEEVENT=timeout, PERIODIC_INTERVAL=50,
+        )
+        pygame = SimpleNamespace(
+            event=SimpleNamespace(
+                Event=lambda kind: SimpleNamespace(type=kind), get=get_events,
+                clear=get_events, post=sdl_events.append,
+            ),
+            time=SimpleNamespace(set_timer=Mock()),
+            key=SimpleNamespace(get_mods=lambda: 0, set_mods=Mock()),
+            KMOD_NUM=1,
+            KMOD_CAPS=2,
+        )
+        audio = Mock(lock=threading.RLock(), all_channels=[])
+        renpy = SimpleNamespace(
+            display=SimpleNamespace(core=core), audio=SimpleNamespace(audio=audio)
+        )
+        bridge = module.Bridge(renpy, pygame, io.BytesIO())
+        bridge.clock = module.GameClock(time)
+
+        bridge.set_suspended(interface, True)
+        self.assertEqual(sdl_events, [])
+        self.assertEqual(list(bridge.events), [])
+        bridge.set_suspended(interface, False)
+
+        self.assertEqual(list(bridge.events), [SimpleNamespace(type=redraw)])
+        self.assertEqual(sdl_events, [due])
+
     def test_resume_defers_capture_until_the_reset_display_is_redrawn(self):
         module = load_bridge()
         periodic, redraw, timeout, reset = range(1, 5)
@@ -190,8 +232,7 @@ class RenpyBridgeTest(unittest.TestCase):
             mouse=SimpleNamespace(get_pos=Mock()),
             event=SimpleNamespace(
                 Event=lambda kind: SimpleNamespace(type=kind),
-                clear=Mock(),
-                get=Mock(return_value=[SimpleNamespace(type=reset)]),
+                get=lambda kinds=None: [] if kinds else [SimpleNamespace(type=reset)],
             ),
             time=SimpleNamespace(set_timer=Mock()),
             key=SimpleNamespace(get_mods=lambda: 0, set_mods=Mock()),
@@ -242,7 +283,9 @@ class RenpyBridgeTest(unittest.TestCase):
         def event(kind, **fields):
             return SimpleNamespace(type=kind, **fields)
 
-        def poll_sdl():
+        def poll_sdl(kinds=None):
+            if kinds is not None:
+                return []
             if cleanup.is_set():
                 raise RuntimeError('Paused event loop did not resume')
             paused_event_loop.set()
@@ -268,7 +311,7 @@ class RenpyBridgeTest(unittest.TestCase):
             NOEVENT=no_event,
             display=SimpleNamespace(set_mode=Mock()),
             mouse=SimpleNamespace(get_pos=Mock()),
-            event=SimpleNamespace(Event=event, post=post, get=poll_sdl, clear=Mock()),
+            event=SimpleNamespace(Event=event, post=post, get=poll_sdl),
             key=SimpleNamespace(get_mods=lambda: 0, set_mods=Mock()),
             time=SimpleNamespace(set_timer=Mock()),
             KMOD_NUM=1,
