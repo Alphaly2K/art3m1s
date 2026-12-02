@@ -24,6 +24,8 @@ while IFS= read -r command; do
             printf 'RNS1\000\000\000\000\000\000\000\000'
             ;;
         *'"suspended":false'*)
+            printf '%s\n' resume-requested >> "$3/events"
+            while [ -e "$3/hold-resume" ]; do sleep 0.02; done
             printf '%s\n' resumed >> "$3/events"
             printf 'RNR1\000\000\000\000\000\000\000\000'
             ;;
@@ -96,6 +98,7 @@ click
 end
 ''');
     final held = File('${renpy.path}/hold-pause');
+    final holdResume = File('${renpy.path}/hold-resume');
     final journal = File('${renpy.path}/events');
     int events(String event) => journal.existsSync()
         ? journal.readAsLinesSync().where((line) => line == event).length
@@ -171,16 +174,29 @@ end
         'RNScripter accepted input after starting',
       );
 
+      holdResume.createSync();
       await activate(renpy);
+      await until(
+        () => events('resume-requested') == 1,
+        'Ren’Py received the resume request',
+      );
+      await until(
+        () => FocusManager.instance.primaryFocus?.debugLabel == 'game-input',
+        'the returning game regained keyboard focus',
+      );
+      final gameFocus = FocusManager.instance.primaryFocus;
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.tab);
+      expect(FocusManager.instance.primaryFocus, same(gameFocus));
+      expect(events('tab-down'), 0);
+      expect(events('tab-up'), 0);
+
+      holdResume.deleteSync();
       await until(
         () => events('resumed') == 1,
         'Ren’Py resumed after RNScripter',
       );
-      await until(
-        () => FocusManager.instance.primaryFocus?.debugLabel == 'game-input',
-        'the resumed game regained keyboard focus',
-      );
-      final gameFocus = FocusManager.instance.primaryFocus;
       await tester.sendKeyDownEvent(LogicalKeyboardKey.tab);
       await tester.pump();
       await tester.sendKeyUpEvent(LogicalKeyboardKey.tab);
@@ -246,6 +262,7 @@ end
       );
     } finally {
       if (held.existsSync()) held.deleteSync();
+      if (holdResume.existsSync()) holdResume.deleteSync();
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 100));
     }

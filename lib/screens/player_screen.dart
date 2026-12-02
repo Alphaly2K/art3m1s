@@ -2207,7 +2207,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
 
     if (_bridge is RenpyEngineRuntime || _bridge is RnscripterEngineRuntime) {
-      if (!_canSendGameInput) return KeyEventResult.ignored;
+      if (!_canSendGameInput) {
+        // Keep Flutter focus traversal from taking focus during handoff.
+        return event.logicalKey == LogicalKeyboardKey.tab
+            ? KeyEventResult.handled
+            : KeyEventResult.ignored;
+      }
       final key = event.physicalKey;
       if (event is KeyDownEvent) {
         if (event.synthesized) return KeyEventResult.handled;
