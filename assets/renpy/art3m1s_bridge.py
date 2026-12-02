@@ -471,8 +471,11 @@ class Bridge:
         stops_playback = kind == 'quit' or (kind == 'suspend' and command.get('suspended') is True)
         with self.commands_ready:
             if stops_playback:
+                # A resume still in the queue has been superseded by this stop.
                 self.commands = deque(
-                    pending for pending in self.commands if pending.get('type') not in INPUT_COMMANDS
+                    pending for pending in self.commands
+                    if pending.get('type') not in INPUT_COMMANDS
+                    and not (pending.get('type') == 'suspend' and pending.get('suspended') is False)
                 )
                 self.discard_pending_input = True
             wake = not self.commands

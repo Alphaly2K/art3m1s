@@ -273,6 +273,60 @@ class RenpyBridgeTest(unittest.TestCase):
                          + module.HEADER.pack(b'RNR1', 0, 0)
                          + module.HEADER.pack(b'RNP1', 1, 1) + rgba)
 
+    def test_resume_superseded_by_a_queued_pause_does_not_restart_audio(self):
+        module = load_bridge()
+        periodic, redraw, timeout = range(1, 4)
+
+        class Interface:
+            timeout_time = None
+            draw_screen = Mock()
+            event_wait = Mock(side_effect=AssertionError('Unexpected SDL wait'))
+            event_poll = Mock(side_effect=AssertionError('Unexpected SDL poll'))
+
+        pygame = SimpleNamespace(
+            KEYDOWN=KEYDOWN,
+            KEYUP=KEYUP,
+            MOUSEBUTTONDOWN=MOUSEBUTTONDOWN,
+            MOUSEBUTTONUP=MOUSEBUTTONUP,
+            display=SimpleNamespace(set_mode=Mock()),
+            mouse=SimpleNamespace(get_pos=Mock()),
+            event=SimpleNamespace(Event=lambda kind: SimpleNamespace(type=kind), get=lambda kinds=None: []),
+            time=SimpleNamespace(set_timer=Mock()),
+            key=SimpleNamespace(get_mods=lambda: 0, set_mods=Mock()),
+            KMOD_NUM=1,
+            KMOD_CAPS=2,
+        )
+        core = SimpleNamespace(
+            Interface=Interface, time=time, PERIODIC=periodic, REDRAW=redraw,
+            TIMEEVENT=timeout, PERIODIC_INTERVAL=50,
+        )
+        audio = Mock(lock=threading.RLock(), all_channels=[])
+        renpy = SimpleNamespace(
+            display=SimpleNamespace(core=core), audio=SimpleNamespace(audio=audio)
+        )
+        output = io.BytesIO()
+        bridge = module.Bridge(renpy, pygame, output)
+        install_event_hooks(module, bridge)
+        interface = Interface()
+        pause = {'type': 'suspend', 'suspended': True}
+        resume = {'type': 'suspend', 'suspended': False}
+        bridge.handle(interface, pause)
+        bridge.queue_command(resume)
+        bridge.queue_command(pause)
+        paused = module.HEADER.pack(b'RNS1', 0, 0)
+        resumed = module.HEADER.pack(b'RNR1', 0, 0)
+
+        def resume_after_second_pause():
+            if output.getvalue().endswith(paused):
+                audio.unpause_all.assert_not_called()
+                bridge.queue_command(resume)
+
+        with patch.object(output, 'flush', side_effect=resume_after_second_pause):
+            self.assertEqual(interface.event_poll().type, redraw)
+
+        self.assertEqual(output.getvalue(), paused + paused + resumed)
+        audio.unpause_all.assert_called_once()
+
     def test_resume_after_losing_sdl_wake(self):
         module = load_bridge()
         no_event, periodic, redraw, time_event, wake = range(5)
