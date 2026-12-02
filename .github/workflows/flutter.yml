@@ -16,6 +16,9 @@ on:
         type: boolean
         default: false
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -138,6 +141,7 @@ jobs:
         with:
           name: Art3m1s-android-arm64
           path: art3m1s/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
 
   apple:
     runs-on: ${{ (github.event_name == 'push' || inputs.artemis_v2_shaders) && 'macos-15' || 'macos-latest' }}
@@ -178,6 +182,7 @@ jobs:
           path: art3m1s/.build/ffmpeg-ios
           key: ffmpeg-ios-8.1.2-${{ runner.os }}-${{ runner.arch }}
       - name: Setup Flutter
+        id: setup_flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -198,7 +203,6 @@ jobs:
             printf 'ARTEMIS_V2_HLSL_COMPILER_DIR=%s/hlsl\n' "$shader_dir"
           } >> "$GITHUB_ENV"
       - name: Build macOS
-        id: build_macos
         working-directory: art3m1s
         env:
           CORE_SRC: ${{ github.workspace }}/art3m1s-core
@@ -208,42 +212,99 @@ jobs:
           else
             dart run tool/build.dart macos --release --siglus
           fi
-      - name: Upload macOS app
-        if: ${{ env.ARTEMIS_V2_SHADERS != 'true' && env.ARTEMIS_V2_PREVIEW != 'true' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: Art3m1s-macos-arm64
-          path: art3m1s/build/macos/Build/Products/Release/*.app
-      - name: Archive macOS Artemis v2 app
-        if: ${{ env.ARTEMIS_V2_SHADERS == 'true' || env.ARTEMIS_V2_PREVIEW == 'true' }}
+      - name: Archive macOS app
         working-directory: art3m1s
         run: |
           ditto -c -k --sequesterRsrc --keepParent \
-            build/macos/Build/Products/Release/art3m1s.app build/Art3m1s-macos-arm64-artemis-v2.zip
+            build/macos/Build/Products/Release/art3m1s.app build/Art3m1s-macos-arm64.zip
       - name: Verify macOS Artemis v2 archive
         if: ${{ env.ARTEMIS_V2_SHADERS == 'true' || env.ARTEMIS_V2_PREVIEW == 'true' }}
         working-directory: art3m1s
         run: |
           if ! command -v ffmpeg >/dev/null; then brew install ffmpeg; fi
           bash tool/verify_artemis_v2_archive.sh \
-            build/Art3m1s-macos-arm64-artemis-v2.zip "${{ github.workspace }}/art3m1s-core" --compile-only
-      - name: Upload macOS Artemis v2 archive
-        if: ${{ env.ARTEMIS_V2_SHADERS == 'true' || env.ARTEMIS_V2_PREVIEW == 'true' }}
+            build/Art3m1s-macos-arm64.zip "${{ github.workspace }}/art3m1s-core" --compile-only
+      - name: Upload macOS archive
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ github.event_name == 'push' && 'Art3m1s-macos-arm64' || 'Art3m1s-macos-arm64-artemis-v2' }}
-          path: art3m1s/build/Art3m1s-macos-arm64-artemis-v2.zip
+          name: Art3m1s-macos-arm64
+          path: art3m1s/build/Art3m1s-macos-arm64.zip
           if-no-files-found: error
       - name: Build iOS
         id: build_ios
-        if: ${{ !cancelled() && steps.build_macos.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup_flutter.outcome == 'success' }}
         working-directory: art3m1s
         env:
           CORE_SRC: ${{ github.workspace }}/art3m1s-core
         run: dart run tool/build.dart ios --release --device-only --siglus
-      - name: Upload iOS app
+      - name: Archive iOS app
+        id: archive_ios
         if: ${{ !cancelled() && steps.build_ios.outcome == 'success' }}
+        working-directory: art3m1s
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent \
+            build/ios-native/DerivedData/Build/Products/Release-iphoneos/Art3m1sNative.app \
+            build/Art3m1s-ios-arm64.zip
+      - name: Upload iOS archive
+        if: ${{ !cancelled() && steps.archive_ios.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
           name: Art3m1s-ios-arm64
-          path: art3m1s/build/ios-native/DerivedData/Build/Products/Release-iphoneos/Art3m1sNative.app
+          path: art3m1s/build/Art3m1s-ios-arm64.zip
+          if-no-files-found: error
+
+  prerelease:
+    needs: [android, apple]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: art3m1s-prerelease
+    steps:
+      - name: Download successful build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: Art3m1s-*
+          path: packages
+      - name: Publish current build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag=pre-release
+          if [[ -f packages/Art3m1s-android-arm64/app-release.apk ]]; then
+            mv packages/Art3m1s-android-arm64/{app-release,Art3m1s-android-arm64}.apk
+          fi
+          shopt -s nullglob
+          assets=(packages/*/*)
+          if ((${#assets[@]} == 0)); then
+            echo "No build artifacts to publish."
+            exit 0
+          fi
+          head=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "A newer commit is on main."
+            exit 0
+          fi
+          notes="$RUNNER_TEMP/prerelease-notes.md"
+          {
+            printf 'Build of `%s` from [workflow run %s](%s/%s/actions/runs/%s).\n\n' \
+              "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" "$GITHUB_SERVER_URL" "$GH_REPO" "$GITHUB_RUN_ID"
+            for asset in "${assets[@]}"; do printf -- '- `%s`\n' "${asset##*/}"; done
+          } > "$notes"
+          if gh release view "$tag" --json url >/dev/null 2>&1; then
+            gh release upload "$tag" --clobber "${assets[@]}"
+            previous=$(gh release view "$tag" --json assets --jq '.assets[].name')
+            for name in Art3m1s-android-arm64.apk Art3m1s-macos-arm64.zip Art3m1s-ios-arm64.zip; do
+              if ! compgen -G "packages/*/$name" >/dev/null && grep -Fxq "$name" <<< "$previous"; then
+                gh release delete-asset "$tag" "$name" --yes
+              fi
+            done
+            gh api --method PATCH "repos/$GH_REPO/git/refs/tags/$tag" \
+              --field "sha=$GITHUB_SHA" --field force=true >/dev/null
+            gh release edit "$tag" --prerelease --latest=false --notes-file "$notes"
+          else
+            gh release create "$tag" "${assets[@]}" --prerelease --latest=false \
+              --title "CI PreRelease" --target "$GITHUB_SHA" --notes-file "$notes"
+          fi
