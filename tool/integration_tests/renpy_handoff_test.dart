@@ -79,7 +79,7 @@ while IFS= read -r command; do
             fi
             if [ -e "$3/record-input" ]; then printf '%s\n' "$command" >> "$3/events"; fi
             ;;
-        *'"type":"button"'*|*'"type":"text"'*)
+        *'"type":"button"'*|*'"type":"text"'*|*'"type":"move"'*)
             if [ -e "$3/record-input" ]; then printf '%s\n' "$command" >> "$3/events"; fi
             ;;
         *'"type":"quit"'*)
@@ -355,6 +355,42 @@ void main() {
         '{"type":"key","scancode":5,"down":true}',
         '{"type":"key","scancode":5,"down":false}',
         '{"type":"text","text":"after resume"}',
+      ]);
+    } finally {
+      if (hold.existsSync()) hold.deleteSync();
+    }
+  }, skip: !Platform.isMacOS && !Platform.isLinux);
+
+  test('Ren’Py refreshes pointer position after confirming resume', () async {
+    final (:root, :prepare, :events, :until, started: _) = await _fixture();
+    final runtime = await prepare('game');
+    final hold = File.fromUri(root.uri.resolve('game/hold-resume'))
+      ..createSync();
+    File.fromUri(root.uri.resolve('game/record-input')).createSync();
+    expect(await runtime.loadProjectBytes(Uint8List(0)), isTrue);
+
+    try {
+      runtime.setHostSuspended(true);
+      await runtime.waitForPlaybackToStop();
+      runtime.feedMouse(0, 1);
+      runtime.setHostSuspended(false);
+      await until(() => events('game').contains('resume-requested'));
+      runtime.feedMouse(1, 0);
+      runtime.feedMouseButton(1, true);
+      runtime.feedMouseButton(1, false);
+      expect(events('game'), ['pending', 'paused', 'resume-requested']);
+
+      hold.deleteSync();
+      await until(() => events('game').contains('resumed'));
+      await until(
+        () => events('game').any((event) => event.contains('"move"')),
+      );
+      expect(events('game'), [
+        'pending',
+        'paused',
+        'resume-requested',
+        'resumed',
+        '{"type":"move","x":1.0,"y":0.0}',
       ]);
     } finally {
       if (hold.existsSync()) hold.deleteSync();

@@ -56,6 +56,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   int _height = 0;
   double _x = 0;
   double _y = 0;
+  bool _pointerPositionPending = false;
   InputGatePolicy _inputGate = InputGatePolicy.full;
   TextTranslationService? _translation;
   final _pendingTranslations = <int>{};
@@ -149,7 +150,12 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
 
   void _onResumed() {
     _completeResume();
-    if (_playbackReady && _startup != null) {
+    if (!_playbackReady) return;
+    if (_pointerPositionPending) {
+      _pointerPositionPending = false;
+      if (_inputGate.mouseMove) _sendPointerPosition();
+    }
+    if (_startup != null) {
       _nextFrameAtMs = 0;
       _requestFrame();
     }
@@ -553,8 +559,10 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     if (!_inputGate.mouseMove || _width == 0 || _height == 0) return;
     _x = (x / _width).clamp(0.0, 1.0);
     _y = (y / _height).clamp(0.0, 1.0);
-    _sendInput({'type': 'move', 'x': _x, 'y': _y});
+    _pointerPositionPending = !_sendPointerPosition();
   }
+
+  bool _sendPointerPosition() => _sendInput({'type': 'move', 'x': _x, 'y': _y});
 
   @override
   void feedMouseButton(int button, bool pressed) {
