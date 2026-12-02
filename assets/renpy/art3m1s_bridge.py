@@ -297,7 +297,6 @@ class Bridge:
                         return event
                     if self.suspended and not self.commands:
                         self.commands_ready.wait(timeout=0.1)
-                    command = self.commands.popleft() if self.commands else None
                 if self.suspended:
                     # Leave game events queued for the resumed event loop.
                     kinds = paused_events
@@ -312,6 +311,9 @@ class Bridge:
                     if any(event.type == reset_event for event in events):
                         interface.gl_context_objects_lost = True
                         interface.display_reset = True
+                # A stop queued while SDL drains can still discard a pending resume.
+                with self.commands_ready:
+                    command = self.commands.popleft() if self.commands else None
                 if command is not None:
                     try:
                         self.handle(interface, command)

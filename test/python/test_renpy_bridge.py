@@ -383,16 +383,24 @@ class RenpyBridgeTest(unittest.TestCase):
         resume = {'type': 'suspend', 'suspended': False}
         bridge.handle(interface, pause)
         bridge.queue_command(resume)
-        bridge.queue_command(pause)
         paused = module.HEADER.pack(b'RNS1', 0, 0)
         resumed = module.HEADER.pack(b'RNR1', 0, 0)
+        paused_during_drain = False
+
+        def drain_events(kinds=None):
+            nonlocal paused_during_drain
+            if not paused_during_drain:
+                paused_during_drain = True
+                bridge.queue_command(pause)
+            return []
 
         def resume_after_second_pause():
             if output.getvalue().endswith(paused):
                 audio.unpause_all.assert_not_called()
                 bridge.queue_command(resume)
 
-        with patch.object(output, 'flush', side_effect=resume_after_second_pause):
+        with (patch.object(pygame.event, 'get', side_effect=drain_events),
+              patch.object(output, 'flush', side_effect=resume_after_second_pause)):
             self.assertEqual(interface.event_poll().type, redraw)
 
         self.assertEqual(output.getvalue(), paused + paused + resumed)
