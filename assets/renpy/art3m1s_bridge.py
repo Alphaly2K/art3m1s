@@ -223,7 +223,7 @@ class Bridge:
         original_wait = interface_type.event_wait
         original_poll = interface_type.event_poll
         reset_event = getattr(pygame, 'RENDERDEVICERESET', None)
-        paused_events = tuple(
+        paused_events = (core.PERIODIC, core.REDRAW) + tuple(
             value for name in (
                 'KEYDOWN', 'KEYUP', 'TEXTINPUT', 'TEXTEDITING', 'KEYMAPCHANGED',
                 'MOUSEMOTION', 'MOUSEBUTTONDOWN', 'MOUSEBUTTONUP', 'MOUSEWHEEL',
@@ -322,12 +322,14 @@ class Bridge:
                 if not self.suspended:
                     event = read(interface)
                     with self.commands_ready:
-                        if self.discard_pending_input and event.type in paused_events:
-                            # Suspend may arrive while SDL is returning an event.
-                            # Let the paused loop discard input and retain device resets.
-                            interface.pushed_event = event
-                        elif event.type != self.wake_event:
+                        if event.type == self.wake_event:
+                            continue
+                        if not self.discard_pending_input:
                             return event
+                        if event.type != pygame.NOEVENT:
+                            # Suspend arrived during SDL polling. Keep the event at
+                            # the head of the queue for the paused loop to handle.
+                            interface.pushed_event = event
 
         def wait(interface):
             return read_engine_event(interface, original_wait)

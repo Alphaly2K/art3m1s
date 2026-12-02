@@ -277,6 +277,7 @@ class RenpyBridgeTest(unittest.TestCase):
             KMOD_NUM=1,
             KMOD_CAPS=2,
             RENDERDEVICERESET=reset,
+            NOEVENT=no_event,
         )
         core = SimpleNamespace(
             Interface=Interface, time=time, PERIODIC=periodic, REDRAW=redraw,
@@ -321,6 +322,15 @@ class RenpyBridgeTest(unittest.TestCase):
                 self.assertTrue(interface.gl_context_objects_lost)
                 self.assertEqual(interface.event_poll().type, no_event)
 
+        due_timeout = SimpleNamespace(type=timeout)
+        interface.pushed_event = due_timeout
+        sdl_events.append(notices[1])
+        interface.after_poll = pause_during_poll
+        self.assertEqual(interface.event_poll().type, redraw)
+        self.assertIs(interface.event_poll(), due_timeout)
+        self.assertIs(interface.event_poll(), notices[1])
+        self.assertEqual(interface.event_poll().type, no_event)
+
         interface.display_reset = False
         interface.gl_context_objects_lost = False
         rgba = b'\x11\x22\x33\xff'
@@ -331,7 +341,7 @@ class RenpyBridgeTest(unittest.TestCase):
             bridge.capture(interface)
         draw.screenshot.assert_called_once_with(interface.surftree)
         pause_resume = module.HEADER.pack(b'RNS1', 0, 0) + module.HEADER.pack(b'RNR1', 0, 0)
-        self.assertEqual(output.getvalue(), pause_resume * 3
+        self.assertEqual(output.getvalue(), pause_resume * 4
                          + module.HEADER.pack(b'RNP1', 1, 1) + rgba)
 
     def test_resume_superseded_by_a_queued_pause_does_not_restart_audio(self):
