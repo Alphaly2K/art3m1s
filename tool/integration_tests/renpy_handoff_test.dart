@@ -444,6 +444,45 @@ void main() {
     }
   }, skip: !Platform.isMacOS && !Platform.isLinux);
 
+  test('Ren’Py cancels touch ownership across pause and resume', () async {
+    final (:root, :prepare, :events, :until, started: _) = await _fixture();
+    final runtime = await prepare('game');
+    File.fromUri(root.uri.resolve('game/record-input')).createSync();
+    expect(await runtime.loadProjectBytes(Uint8List(0)), isTrue);
+
+    runtime.feedTouch(1, 0, 0, 0);
+    runtime.setHostSuspended(true);
+    await runtime.waitForPlaybackToStop();
+    runtime.feedTouch(2, 0, 0, 1);
+    runtime.setHostSuspended(false);
+    await until(() => runtime.isAcceptingInput);
+
+    runtime.feedTouch(2, 2, 0, 1);
+    runtime.feedTouch(3, 0, 1, 1);
+    runtime.feedTouch(1, 1, 0, 0);
+    runtime.feedTouch(1, 2, 0, 0);
+    runtime.feedTouch(3, 1, 1, 0);
+    runtime.feedTouch(3, 2, 1, 0);
+    runtime.feedMouse(0, 1);
+    runtime.feedClick();
+    expect(runtime.feedText('done'), isTrue);
+    await until(() => events('game').lastOrNull?.contains('done') ?? false);
+
+    expect(events('game'), [
+      '{"type":"button","button":1,"down":true,"x":0.0,"y":0.0}',
+      'pending',
+      'paused',
+      'resumed',
+      '{"type":"button","button":1,"down":true,"x":1.0,"y":1.0}',
+      '{"type":"move","x":1.0,"y":0.0}',
+      '{"type":"button","button":1,"down":false,"x":1.0,"y":0.0}',
+      '{"type":"move","x":0.0,"y":1.0}',
+      '{"type":"button","button":1,"down":true,"x":0.0,"y":1.0}',
+      '{"type":"button","button":1,"down":false,"x":0.0,"y":1.0}',
+      '{"type":"text","text":"done"}',
+    ]);
+  }, skip: !Platform.isMacOS && !Platform.isLinux);
+
   test('Ren’Py restores pointer movement discarded by pause', () async {
     final (:root, :prepare, :events, :until, started: _) = await _fixture();
     final runtime = await prepare('game');

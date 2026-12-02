@@ -59,6 +59,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   double _x = 0;
   double _y = 0;
   bool _hasPointerPosition = false;
+  int? _activeTouch;
   InputGatePolicy _inputGate = InputGatePolicy.full;
   TextTranslationService? _translation;
   final _pendingTranslations = <int>{};
@@ -117,6 +118,7 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       }
       return;
     }
+    _activeTouch = null;
     if (_process == null || _sentSuspended) return;
     if (!_send({'type': 'suspend', 'suspended': true})) return;
     _sentSuspended = true;
@@ -613,18 +615,18 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
   @override
   void feedTouch(int id, int phase, int x, int y) {
     if (!_inputGate.touch || _width == 0 || _height == 0) return;
-    _x = (x / _width).clamp(0.0, 1.0);
-    _y = (y / _height).clamp(0.0, 1.0);
-    if (phase == 1) {
-      _sendInput({'type': 'move', 'x': _x, 'y': _y});
-    } else {
-      _sendInput({
-        'type': 'button',
-        'button': 1,
-        'down': phase == 0,
-        'x': _x,
-        'y': _y,
-      });
+    if (phase == 0 ? _activeTouch != null : _activeTouch != id) return;
+    final nextX = (x / _width).clamp(0.0, 1.0);
+    final nextY = (y / _height).clamp(0.0, 1.0);
+    if (_sendInput({
+      'type': phase == 1 ? 'move' : 'button',
+      if (phase != 1) ...{'button': 1, 'down': phase == 0},
+      'x': nextX,
+      'y': nextY,
+    })) {
+      _x = nextX;
+      _y = nextY;
+      if (phase != 1) _activeTouch = phase == 0 ? id : null;
     }
   }
 
