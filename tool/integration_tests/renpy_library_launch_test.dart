@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:art3m1s/controllers/library_actions.dart';
+import 'package:art3m1s/controllers/ps5_game_sessions.dart';
 import 'package:art3m1s/models/game_engine.dart';
 import 'package:art3m1s/models/game_entry.dart';
 import 'package:art3m1s/models/translation_settings.dart';
@@ -173,9 +174,103 @@ void main() {
     },
     skip: !Platform.isMacOS && !Platform.isLinux,
   );
+
+  testWidgets(
+    'Big screen keeps the latest Ren’Py launch when an earlier launch finishes late',
+    (tester) async {
+      final root = Directory.systemTemp.createTempSync('art3m1s-renpy-choice-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final sdk = root.uri.resolve('sdk/');
+      File.fromUri(sdk.resolve('renpy.py')).createSync(recursive: true);
+      for (final platform in [
+        'mac-universal',
+        'linux-x86_64',
+        'linux-aarch64',
+      ]) {
+        File.fromUri(
+          sdk.resolve('lib/py3-$platform/python'),
+        ).createSync(recursive: true);
+      }
+      // ignore: invalid_use_of_visible_for_testing_member
+      SharedPreferences.setMockInitialValues({
+        'renpy_sdk_path': Directory.fromUri(sdk).path,
+      });
+
+      GameEntry game(String name) {
+        final uri = root.uri.resolve('$name/');
+        File.fromUri(
+          uri.resolve('game/script.rpy'),
+        ).createSync(recursive: true);
+        return GameEntry(
+          name: name,
+          path: Directory.fromUri(uri).path,
+          source: GameSource.directory,
+          engine: GameEngineKind.renpy,
+          addedAt: DateTime(2026),
+        );
+      }
+
+      final first = game('first');
+      final second = game('second');
+      final storage = _HeldStorage(heldPath: first.path);
+      final activations = <String>[];
+      final firstActivation = Completer<String>();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [storageServiceProvider.overrideWithValue(storage)],
+          child: MaterialApp(
+            home: Ps5GameSessionScope(
+              activeSessionId: null,
+              sessionIds: const {},
+              activate: (entry) {
+                activations.add(entry.name);
+                if (!firstActivation.isCompleted) {
+                  firstActivation.complete(entry.name);
+                }
+              },
+              child: Consumer(
+                builder: (context, ref, _) => Scaffold(
+                  body: Column(
+                    children: [
+                      for (final entry in [first, second])
+                        TextButton(
+                          onPressed: () =>
+                              LibraryActions(context, ref).launch(entry),
+                          child: Text('Play ${entry.name}'),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      try {
+        await tester.tap(find.text('Play first'));
+        await storage.requested.future.timeout(const Duration(seconds: 3));
+        await tester.tap(find.text('Play second'));
+        expect(
+          await firstActivation.future.timeout(const Duration(seconds: 3)),
+          second.name,
+        );
+        storage.release.complete();
+        await tester.pump();
+        expect(activations, [second.name]);
+      } finally {
+        if (!storage.release.isCompleted) storage.release.complete();
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    },
+    skip: !Platform.isMacOS && !Platform.isLinux,
+  );
 }
 
 final class _HeldStorage extends Fake implements StorageService {
+  _HeldStorage({this.heldPath});
+
+  final String? heldPath;
   final requested = Completer<void>();
   final release = Completer<void>();
 
@@ -184,6 +279,7 @@ final class _HeldStorage extends Fake implements StorageService {
 
   @override
   Future<void> updateLastPlayed(String path, {GameEngineKind? engine}) async {
+    if (heldPath != null && path != heldPath) return;
     if (!requested.isCompleted) requested.complete();
     await release.future;
   }

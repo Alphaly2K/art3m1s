@@ -38,6 +38,7 @@ class LibraryActions {
 
   // Library widgets can rebuild while launch is waiting on SDK or storage work.
   static final _playerLaunches = <NavigatorState>{};
+  static final _latestBigScreenLaunch = Expando<Object>();
 
   // ── 添加入口 ──────────────────────────────────────────────
 
@@ -599,34 +600,45 @@ class LibraryActions {
 
   Future<void> _launch(GameEntry entry) async {
     if (!context.mounted) return;
+    final navigator = Navigator.of(context, rootNavigator: true);
     if (Ps5GameSessionScope.maybeOf(context) != null) {
-      await _prepareAndLaunch(entry);
+      final request = _latestBigScreenLaunch[navigator] = Object();
+      await _prepareAndLaunch(
+        entry,
+        () => identical(_latestBigScreenLaunch[navigator], request),
+      );
       return;
     }
-    final navigator = Navigator.of(context, rootNavigator: true);
     if (!_playerLaunches.add(navigator)) return;
     try {
-      await _prepareAndLaunch(entry);
+      await _prepareAndLaunch(entry, () => true);
     } finally {
       _playerLaunches.remove(navigator);
     }
   }
 
-  Future<void> _prepareAndLaunch(GameEntry entry) async {
+  Future<void> _prepareAndLaunch(
+    GameEntry entry,
+    bool Function() isLatest,
+  ) async {
     final ps5BigScreen = usesPs5Chrome(context);
     // Manifest 是每个游戏的权威配置源；每次创建宿主前重新读取，外部编辑
     // 或跨启动修改都能立即生效，不再依赖 GameEntry 的旧缓存。
     var configured = await GameManifest.loadEntrySettings(entry);
-    if (!context.mounted) return;
+    if (!context.mounted || !isLatest()) return;
     if (configured.engine == GameEngineKind.renpy) {
-      if (!await _prepareRenpy(configured) || !context.mounted) return;
+      if (!await _prepareRenpy(configured, isLatest) ||
+          !context.mounted ||
+          !isLatest()) {
+        return;
+      }
     }
     if (configured.engine == GameEngineKind.krkr) {
       final selected = await _chooseKrkrEntryXp3(
         configured.path,
         configured.krkrEntryXp3,
       );
-      if (selected == null || !context.mounted) return;
+      if (selected == null || !context.mounted || !isLatest()) return;
       if (selected != configured.krkrEntryXp3) {
         await ref
             .read(libraryProvider.notifier)
@@ -636,10 +648,10 @@ class LibraryActions {
     }
     if (Platform.isMacOS && configured.engine == GameEngineKind.art3m1s) {
       await ref.read(settingsProvider.notifier).ready;
-      if (!context.mounted) return;
     }
+    if (!context.mounted || !isLatest()) return;
     await ref.read(libraryProvider.notifier).markPlayed(configured);
-    if (!context.mounted) return;
+    if (!context.mounted || !isLatest()) return;
     final sessionHost = Ps5GameSessionScope.maybeOf(context);
     if (sessionHost != null) {
       sessionHost.activate(configured);
@@ -674,28 +686,29 @@ class LibraryActions {
     await route.completed;
   }
 
-  Future<bool> _prepareRenpy(GameEntry entry) async {
+  Future<bool> _prepareRenpy(GameEntry entry, bool Function() isLatest) async {
     const key = RenpyEngineRuntime.sdkPreferenceKey;
     try {
       final preferences = await SharedPreferences.getInstance();
-      if (!context.mounted) return false;
+      if (!context.mounted || !isLatest()) return false;
       try {
         await RenpyLauncher.embeddedCommand(
           entry.path,
           preferences.getString(key),
         );
       } on RenpySdkRequired catch (error) {
-        if (!context.mounted) return false;
+        if (!context.mounted || !isLatest()) return false;
         final configure = await showAdaptiveConfirm(
           context,
           title: 'Ren’Py SDK',
           message: error.message,
           confirmLabel: '选择 SDK 目录',
         );
-        if (!context.mounted) return false;
+        if (!context.mounted || !isLatest()) return false;
         if (!configure) {
           if (!await RenpyLauncher.canLaunchPackaged(entry.path) ||
-              !context.mounted) {
+              !context.mounted ||
+              !isLatest()) {
             return false;
           }
           final external = await showAdaptiveConfirm(
@@ -706,9 +719,9 @@ class LibraryActions {
                 : '使用游戏自带的运行时在独立窗口打开。',
             confirmLabel: '在独立窗口打开',
           );
-          if (external && context.mounted) {
+          if (external && context.mounted && isLatest()) {
             await RenpyLauncher.launch(entry.path);
-            if (context.mounted) {
+            if (context.mounted && isLatest()) {
               await ref.read(libraryProvider.notifier).markPlayed(entry);
             }
           }
@@ -721,20 +734,23 @@ class LibraryActions {
                 title: '选择 Ren’Py SDK 目录',
               )
             : await getDirectoryPath(confirmButtonText: '选择 SDK 目录');
-        if (sdkPath == null || !context.mounted) return false;
+        if (sdkPath == null || !context.mounted || !isLatest()) return false;
         await RenpyLauncher.embeddedCommand(entry.path, sdkPath);
+        if (!context.mounted || !isLatest()) return false;
         await preferences.setString(key, sdkPath);
       }
     } on RenpyLaunchException catch (error) {
-      if (context.mounted) notify(context, error.message);
+      if (context.mounted && isLatest()) notify(context, error.message);
       return false;
     } on ProcessException catch (error) {
       Log.warn('[Ren’Py] 启动失败 $error');
-      if (context.mounted) notify(context, '无法启动 Ren’Py，请检查该游戏的启动程序。');
+      if (context.mounted && isLatest()) {
+        notify(context, '无法启动 Ren’Py，请检查该游戏的启动程序。');
+      }
       return false;
     } on FileSystemException catch (error) {
       Log.warn('[Ren’Py] 无法访问游戏目录 $error');
-      if (context.mounted) notify(context, '无法读取 Ren’Py 游戏目录。');
+      if (context.mounted && isLatest()) notify(context, '无法读取 Ren’Py 游戏目录。');
       return false;
     }
     return true;
