@@ -2203,17 +2203,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   }
 
   KeyEventResult _handleKeyEvent(KeyEvent event) {
-    if (widget.ps5BigScreen) {
-      final hardware = HardwareKeyboard.instance;
-      final opensPs5Menu =
-          event.logicalKey == LogicalKeyboardKey.tab &&
-          hardware.isControlPressed &&
-          hardware.isShiftPressed;
-      final gamepadMenu =
-          ps5InputAction(event.logicalKey) == Ps5InputAction.menu;
-      if (opensPs5Menu || gamepadMenu) {
-        return KeyEventResult.ignored;
-      }
+    // A key pressed in the game still belongs to it when modifiers change.
+    final releasesGameKey =
+        event is KeyUpEvent && _sessionHeldKeys.contains(event.physicalKey);
+    if (widget.ps5BigScreen &&
+        !releasesGameKey &&
+        Ps5PlayerRouteGuard.opensMenu(event)) {
+      return KeyEventResult.ignored;
     }
     if (widget.ps5BigScreen && _ps5MenuOpen) {
       // 交给 Ps5PlayerRouteGuard 统一处理，避免子节点和路由守卫重复切换。

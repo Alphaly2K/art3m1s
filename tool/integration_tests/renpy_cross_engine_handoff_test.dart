@@ -204,11 +204,15 @@ end
       );
       await tester.sendKeyDownEvent(LogicalKeyboardKey.tab);
       await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       expect(FocusManager.instance.primaryFocus, same(gameFocus));
       await until(
         () => events('tab-down') == 1 && events('tab-up') == 1,
-        'Tab press and release both went to the resumed game',
+        'a Tab already pressed in the game releases even with menu modifiers',
       );
 
       held.createSync();
