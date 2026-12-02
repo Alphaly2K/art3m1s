@@ -121,4 +121,4 @@ PFS、PAC、普通 XP3、RFVP BIN、CatSystem2 INT 和 Siglus 的散装 G00 通�
 - macOS Host 已验证 `trap` 重定向、`linepage2` 横排与竖排翻页，以及 `yesnobox`、`okcancelbox` 的鼠标和键盘响应。 `bexec` 和 `checkkey` 可读取按钮事件名。按钮等待超时或被其他输入完成后，旧按压的释放不会推进下一轮。
 - macOS 播放器通过 IOSurface 显示 RNScripter 画面，可复用 Host 的超分设置。Dart 与原生集成验证覆盖首帧、冻结时释放纹理、恢复时呈现当前帧，以及纹理通知失败后的 RGBA 回读。旧版组件继续使用 RGBA 回读。
 - macOS 的真实 Flutter 纹理注册和 Swift 像素缓冲回调已通过离屏验证。按键前后读到了对应画面，冻结会话时注销了纹理。
-- macOS 构建可通过 `RNSCRIPTER_RUNTIME_DIR` 打包签名后的播放组件和许可证。签名调试包通过了 CoreVideo 共享纹理交接、暂停重绑和 RGBA 回读验证，包内 VM 执行了 `skip` 和嵌套条件。包内动态库也通过了同一轮脚本更新后保存截图、转场起始画面及常驻会话翻译设置更新的验证。
+- macOS 构建可通过 `RNSCRIPTER_RUNTIME_DIR` 打包签名后的播放组件和许可证。签名调试包通过了 CoreVideo 共享纹理交接、暂停重绑和 RGBA 回读验证，包内 VM 执行了 `skip` 和嵌套条件。包内动态库也通过了同一轮脚本更新后保存截图、转场起始画面及常驻会话翻译设置更新的验证。 最新调试包也通过了已打开的回想页刷新、简体中文字形回退，以及普通和自定义选项显示的验证。
