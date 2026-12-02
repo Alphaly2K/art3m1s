@@ -482,8 +482,9 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
       !_closed &&
       !_exit.isCompleted;
 
-  /// The child must have applied resume before accepting new game input.
-  bool get isAcceptingInput => _width != 0 && _playbackReady;
+  /// A resumed child must send a fresh frame before accepting game actions.
+  bool get isAcceptingInput =>
+      _width != 0 && _playbackReady && _firstFrameTimer == null;
 
   bool _sendInput(Map<String, Object> message) =>
       isAcceptingInput && _send(message);
@@ -576,7 +577,10 @@ final class RenpyEngineRuntime extends UnsupportedEngineRuntime
     _sendPointerPosition();
   }
 
-  void _sendPointerPosition() => _sendInput({'type': 'move', 'x': _x, 'y': _y});
+  void _sendPointerPosition() {
+    if (_width == 0 || !_playbackReady) return;
+    _send({'type': 'move', 'x': _x, 'y': _y});
+  }
 
   @override
   void feedMouseButton(int button, bool pressed) {

@@ -512,17 +512,24 @@ void main() {
         runtime.setHostSuspended(true);
         await runtime.waitForPlaybackToStop();
         File.fromUri(root.uri.resolve('game/hold-first-frame')).createSync();
+        File.fromUri(root.uri.resolve('game/record-input')).createSync();
 
         shortenFrameDeadline = true;
         runtime.setHostSuspended(false);
-        await until(() => runtime.isAcceptingInput);
-        expect(runtime.advanceAndRender(0), isNull);
         await until(() => events('game').contains('requested'));
+        expect(runtime.advanceAndRender(0), isNull);
+        expect(runtime.isAcceptingInput, isFalse);
+        runtime.feedKey(65, true);
+        runtime.feedKey(65, false);
+        runtime.feedClick();
         await until(() => runtime.isExitRequested());
-        expect(
-          events('game'),
-          containsAllInOrder(['resumed', 'requested', 'quitting']),
-        );
+        expect(events('game'), [
+          'pending',
+          'paused',
+          'resumed',
+          'requested',
+          'quitting',
+        ]);
       },
       zoneSpecification: ZoneSpecification(
         createTimer: (self, parent, zone, duration, callback) =>

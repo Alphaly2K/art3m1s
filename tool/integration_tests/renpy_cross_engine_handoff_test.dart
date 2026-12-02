@@ -8,6 +8,7 @@ import 'package:art3m1s/models/game_engine.dart';
 import 'package:art3m1s/models/game_entry.dart';
 import 'package:art3m1s/providers/library_provider.dart';
 import 'package:art3m1s/screens/player_screen.dart';
+import 'package:art3m1s/services/logger.dart';
 import 'package:art3m1s/services/storage_service.dart';
 import 'package:art3m1s/shell/ps5_shell.dart';
 import 'package:flutter/material.dart';
@@ -140,7 +141,14 @@ end
         if (await condition()) return;
         await tester.pump(const Duration(milliseconds: 30));
       }
-      fail(description);
+      fail(
+        [
+          description,
+          'Lifecycle state: ${binding.lifecycleState}',
+          if (journal.existsSync()) journal.readAsStringSync(),
+          for (final entry in Log.entries) entry.message,
+        ].join('\n'),
+      );
     }
 
     Future<void> settleInput() async {
