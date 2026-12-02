@@ -58,7 +58,6 @@ end
       path: game.path,
       source: GameSource.directory,
       engine: GameEngineKind.rnscripter,
-      translationEnabled: true,
       translationPatchPath: patch.path,
       addedAt: DateTime.utc(2026),
     );
@@ -71,32 +70,30 @@ end
     final scope = find.byType(Ps5GameSessionScope);
     final player = find.byType(PlayerScreen);
     final frames = find.descendant(of: player, matching: find.byType(RawImage));
-    void activate() =>
-        tester.widget<Ps5GameSessionScope>(scope).activate(entry);
-    activate();
+    void activate(GameEntry game) =>
+        tester.widget<Ps5GameSessionScope>(scope).activate(game);
+    activate(entry);
 
-    Future<void> expectCaption({required bool translated}) async {
+    Future<void> expectCaption(int minRight, int maxRight) async {
       for (var attempt = 0; attempt < 50; attempt++) {
         await tester.pump(const Duration(milliseconds: 30));
         final image = tester.widgetList<RawImage>(frames).firstOrNull?.image;
         if (image == null) continue;
         final pixels = (await image.toByteData())!;
-        var hasGlyph = false;
-        var hasWideGlyph = false;
+        var right = -1;
         for (var y = 60; y < 96; y++) {
           for (var x = 0; x < 180; x++) {
             final color = pixels.getUint32((y * image.width + x) * 4);
             if (color != 0xff0000ff && color != 0x00ff00ff) continue;
-            hasGlyph = true;
-            if (x > 40) hasWideGlyph = true;
+            if (x > right) right = x;
           }
         }
-        if (hasGlyph && hasWideGlyph == translated) return;
+        if (right >= minRight && right <= maxRight) return;
       }
-      fail('Expected ${translated ? 'translated' : 'original'} choice label');
+      fail('Expected the choice label to extend to x=$minRight–$maxRight');
     }
 
-    await expectCaption(translated: false);
+    await expectCaption(0, 40);
     final session = tester.state(player);
     final settings = ProviderScope.containerOf(
       tester.element(player),
@@ -108,10 +105,36 @@ end
     await settings.setTranslation(
       const TranslationSettings(mode: TranslationMode.patch),
     );
-    activate();
-    await expectCaption(translated: true);
+    final translatedEntry = entry.copyWith(translationEnabled: true);
+    activate(translatedEntry);
+    await expectCaption(100, 179);
     expect(tester.state(player), same(session));
+    Future<void> freeze() async {
+      tester.widget<PlayerScreen>(player).onFreezeToHome!();
+      await tester.pump();
+      expect(player, findsNothing);
+    }
+
+    final shorterPatch = File('${root.path}/shorter.json')
+      ..writeAsStringSync('{"H":"HHHHHH"}');
+    await freeze();
+    activate(translatedEntry.copyWith(translationPatchPath: shorterPatch.path));
+    await expectCaption(41, 99);
+    expect(tester.state(player), same(session));
+
+    await freeze();
+    activate(translatedEntry);
+    await expectCaption(100, 179);
     await settings.setTranslation(const TranslationSettings());
-    await expectCaption(translated: false);
+    await expectCaption(0, 40);
+    await settings.setTranslation(
+      const TranslationSettings(mode: TranslationMode.patch),
+    );
+    await expectCaption(100, 179);
+
+    await freeze();
+    activate(entry);
+    await expectCaption(0, 40);
+    expect(tester.state(player), same(session));
   });
 }

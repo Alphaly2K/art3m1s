@@ -141,6 +141,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   int _pixelFrameGeneration = 0;
   bool _closing = false;
   GameEntry? _activeConfig;
+  Future<void>? _translationUpdate;
+  int _translationRevision = 0;
   int _stageW = 1280;
   int _stageH = 720;
   final FocusNode _gameFocusNode = FocusNode(debugLabel: 'game-input');
@@ -275,7 +277,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   @override
   void didUpdateWidget(PlayerScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_closing || oldWidget.sessionState == widget.sessionState) return;
+    if (_closing) return;
+    if (_canRefreshTranslation &&
+        (oldWidget.translationEnabled != widget.translationEnabled ||
+            oldWidget.translationPatchPath != widget.translationPatchPath)) {
+      _activeConfig = _activeConfig?.copyWith(
+        translationEnabled: widget.translationEnabled,
+        translationPatchPath: widget.translationPatchPath,
+      );
+      if (_translationUpdate != null) {
+        _updateTranslation(ref.read(settingsProvider).translation);
+      }
+    }
+    if (oldWidget.sessionState == widget.sessionState) return;
     _sessionChanged.complete();
     _sessionChanged = Completer<void>();
     _sessionReadyToRun = false;
@@ -318,6 +332,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final change = _sessionChanged;
     if (widget.sessionHandoff case final handoff?) {
       await Future.any([handoff.waitForStops(), change.future]);
+      if (!mounted || _closing || change != _sessionChanged) return;
+    }
+    if (_canRefreshTranslation && _translationUpdate != null) {
+      await Future.any([_waitForTranslation(), change.future]);
       if (!mounted || _closing || change != _sessionChanged) return;
     }
     final applied = await _bridge.setSessionState(EngineSessionState.active);
@@ -457,6 +475,54 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _closePlayer();
   }
 
+  bool get _canRefreshTranslation =>
+      _bridge is RenpyEngineRuntime || _bridge is RnscripterEngineRuntime;
+
+  void _updateTranslation(TranslationSettings settings) {
+    final config = _activeConfig!;
+    final revision = ++_translationRevision;
+    final update = _configureTranslation(config, settings, revision);
+    _translationUpdate = _canRefreshTranslation
+        ? update.catchError((Object error) {
+            Log.warn('[${_bridge.kind.label}] 更新翻译设置失败: $error');
+          })
+        : update;
+  }
+
+  Future<void> _configureTranslation(
+    GameEntry config,
+    TranslationSettings settings,
+    int revision,
+  ) async {
+    if (!config.translationEnabled ||
+        (_canRefreshTranslation && settings.mode == TranslationMode.off)) {
+      _bridge.configureTranslation(null);
+      return;
+    }
+    final directory = await AppDataPaths.translationsDirectory();
+    if (!mounted || _closing || revision != _translationRevision) return;
+    final service = await TextTranslationService.create(
+      settings: settings,
+      patchPath: config.translationPatchPath,
+      cacheFile: File(
+        '${directory.path}${Platform.pathSeparator}${config.id}.pb',
+      ),
+    );
+    if (!mounted || _closing || revision != _translationRevision) {
+      await service.dispose();
+      return;
+    }
+    _bridge.configureTranslation(service);
+  }
+
+  Future<void> _waitForTranslation() async {
+    while (mounted && !_closing) {
+      final pending = _translationUpdate;
+      await pending;
+      if (identical(pending, _translationUpdate)) return;
+    }
+  }
+
   Future<void> _initializePlayer() async {
     await ref.read(settingsProvider.notifier).ready;
     if (!mounted || _closing) return;
@@ -510,10 +576,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       katzeScriptEncoding: widget.katzeScriptEncoding,
       manifestPath: widget.manifestPath,
     );
-    final config = _activeConfig = await GameManifest.loadEntrySettings(
-      baseConfig,
-    );
+    final config = await GameManifest.loadEntrySettings(baseConfig);
     if (!mounted || _closing) return;
+    _activeConfig =
+        _canRefreshTranslation &&
+            (baseConfig.translationEnabled != widget.translationEnabled ||
+                baseConfig.translationPatchPath != widget.translationPatchPath)
+        ? config.copyWith(
+            translationEnabled: widget.translationEnabled,
+            translationPatchPath: widget.translationPatchPath,
+          )
+        : config;
     _bridge.setDebug(settings.debugMode);
     _bridge.setDamageVisualization(
       settings.debugMode && settings.damageVisualization,
@@ -544,51 +617,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final saveDir = '${saves.path}${Platform.pathSeparator}$gameId';
     if (!usesGlobalMount) _bridge.setSaveDir(saveDir);
 
-    if (config.translationEnabled) {
-      final translations = await AppDataPaths.translationsDirectory();
-      if (!mounted || _closing) return;
-      final cache = File(
-        '${translations.path}${Platform.pathSeparator}$gameId.pb',
-      );
-      final canRefresh =
-          _bridge is RenpyEngineRuntime || _bridge is RnscripterEngineRuntime;
-      var revision = 0;
-      Future<void> configureTranslation(TranslationSettings settings) async {
-        final current = ++revision;
-        if (canRefresh && settings.mode == TranslationMode.off) {
-          _bridge.configureTranslation(null);
-          return;
-        }
-        final translation = await TextTranslationService.create(
-          settings: settings,
-          patchPath: config.translationPatchPath,
-          cacheFile: cache,
-        );
-        if (!mounted || _closing || current != revision) {
-          await translation.dispose();
-          return;
-        }
-        _bridge.configureTranslation(translation);
-      }
-
+    if (_canRefreshTranslation || config.translationEnabled) {
       final provider = settingsProvider.select(
         (settings) => settings.translation,
       );
-      var configuring = configureTranslation(ref.read(provider));
-      if (canRefresh) {
+      _updateTranslation(ref.read(provider));
+      if (_canRefreshTranslation) {
         ref.listenManual(provider, (_, settings) {
-          if (_closing) return;
-          configuring = configureTranslation(settings).catchError(
-            (Object error) =>
-                Log.warn('[${_bridge.kind.label}] 更新翻译设置失败: $error'),
-          );
+          if (!_closing) _updateTranslation(settings);
         });
       }
-      while (true) {
-        final pending = configuring;
-        await pending;
-        if (identical(pending, configuring)) break;
-      }
+      await _waitForTranslation();
       if (!mounted || _closing) return;
     }
     // 覆盖字体按局显式安装或清除：Artemis 是进程级全局设置，不能残留到下一局；
@@ -715,6 +754,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       }
       await Future.any([handoff.waitForStops(), change.future]);
       if (!mounted || _closing || change != _sessionChanged) continue;
+      if (_canRefreshTranslation && _translationUpdate != null) {
+        await Future.any([_waitForTranslation(), change.future]);
+        if (!mounted || _closing || change != _sessionChanged) continue;
+      }
       final applied = await _bridge.setSessionState(EngineSessionState.active);
       if (!mounted || _closing || change != _sessionChanged) continue;
       if (!applied.isRunning) return false;
