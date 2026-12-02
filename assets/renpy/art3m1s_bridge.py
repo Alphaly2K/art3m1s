@@ -334,7 +334,7 @@ class Bridge:
 
         def prefix_suffix(speaker, thing, prefix, text, suffix):
             # Translate before interpolation and parsing the dialogue's control tags.
-            if self.translate and thing == 'what' and not renpy.warp.warping:
+            if self.translate and thing == 'what' and not getattr(renpy.warp, 'warping', False):
                 text = self.translate_texts([text])[0]
             return original_prefix_suffix(speaker, thing, prefix, text, suffix)
 
