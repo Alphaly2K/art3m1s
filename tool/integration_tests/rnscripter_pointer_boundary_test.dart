@@ -15,7 +15,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   final binding = LiveTestWidgetsFlutterBinding();
-  testWidgets('RNScripter only hits visible stage coordinates', (tester) async {
+  testWidgets('RNScripter keeps pointer and controller button focus in sync', (
+    tester,
+  ) async {
     final library = Platform.environment['ART3M1S_RNSCRIPTER_LIBRARY'];
     if (library == null || !File(library).existsSync()) {
       throw StateError(
@@ -47,6 +49,8 @@ selectbtnwait %0
 if %0=17 cselgoto 0
 getmousepos %1,%2
 if %0=0 & %1>0 bg #442200,1
+selectbtnwait %0
+if %0=17 cselgoto 0
 click
 end
 *picked
@@ -137,11 +141,24 @@ end
     await expectGlyphColor(0x00ff00ff, 'Window exit must clear hover');
     await mouse.down(margin);
     await mouse.up();
-    for (var attempt = 0; attempt < 20; attempt++) {
-      final empty = await frame();
-      if ((await empty.toByteData())!.getUint32(0) == 0x442200ff) return;
+    Future<void> expectBackground(int color, String reason) async {
+      for (var attempt = 0; attempt < 20; attempt++) {
+        if ((await (await frame()).toByteData())!.getUint32(0) == color) return;
+      }
+      fail(reason);
     }
-    fail('A letterbox click must miss and preserve the last stage position');
+
+    await expectBackground(
+      0x442200ff,
+      'A letterbox click must miss and preserve the last stage position',
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.gameButton16);
+    await expectGlyphColor(0xff0000ff, 'The controller focuses the choice');
+    await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonA);
+    await expectBackground(
+      0x224466ff,
+      'The controller confirms the focused choice',
+    );
   });
   test(
     'RNScripter does not activate a hover button from suspended input',
