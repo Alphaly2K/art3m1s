@@ -9,17 +9,7 @@ void main() {
   test(
     'RNScripter script menu switches between click and page waits',
     () async {
-      final library = Platform.environment['ART3M1S_RNSCRIPTER_LIBRARY'];
-      if (library == null || !File(library).existsSync()) {
-        throw StateError(
-          'Set ART3M1S_RNSCRIPTER_LIBRARY to the native host library.',
-        );
-      }
-      final root = Directory.systemTemp.createTempSync(
-        'art3m1s-rns-script-menu-',
-      );
-      addTearDown(() => root.deleteSync(recursive: true));
-      File('${root.path}/0.txt').writeAsStringSync(r'''
+      final (runtime, windowActions) = await _openScript(r'''
 *define
 mode_ext
 resetmenu
@@ -38,27 +28,6 @@ menu_full
 menu_window
 end
 ''');
-      final windowActions = <EngineWindowAction>[];
-      late final EngineRuntime runtime;
-      runtime = EngineRuntimeFactory.create(
-        engine: GameEngineKind.rnscripter,
-        onWindowAction: (action) {
-          windowActions.add(action);
-          runtime.setWindowStateBits(
-            fullscreen: action == EngineWindowAction.enterFullscreen,
-          );
-        },
-      );
-      addTearDown(runtime.shutdown);
-      await runtime.initialize();
-      final script = await runtime.prepareProject(
-        projectPath: root.path,
-        isArchive: false,
-        environmentPatchEnabled: false,
-        platform: 'MACOS',
-      );
-      expect(await runtime.loadProjectBytes(script!), isTrue);
-      expect(runtime.advanceWithoutRender(0), isTrue);
 
       const enter = 13;
       const escape = 27;
@@ -104,4 +73,79 @@ end
       expect(runtime.isExitRequested(), isTrue);
     },
   );
+
+  test('RNScripter keeps the selected F10 submenu row when resuming', () async {
+    final (runtime, windowActions) = await _openScript(r'''
+*define
+resetmenu
+insertmenu "Display",SUB
+insertmenu "Fullscreen",FULL,1
+insertmenu "Windowed",WINDOW,1
+game
+*start
+click
+end
+''');
+
+    const enter = 13;
+    void press(int key) {
+      runtime.feedKey(key, true);
+      runtime.feedKey(key, false);
+      expect(runtime.advanceWithoutRender(16), isTrue);
+    }
+
+    press(121); // F10
+    press(enter); // Display
+    press(40); // Fullscreen
+    await runtime.setSessionState(EngineSessionState.frozen);
+    // The Windowed row is 36 logical pixels above the selected row.
+    runtime.feedMouse(runtime.stageWidth ~/ 2, runtime.stageHeight ~/ 2 - 36);
+    await runtime.setSessionState(EngineSessionState.active);
+
+    press(enter);
+    expect(windowActions, [EngineWindowAction.enterFullscreen]);
+    expect(runtime.advanceWithoutRender(16), isTrue);
+    expect(runtime.isExitRequested(), isFalse);
+    runtime.feedKey(enter, true);
+    runtime.feedKey(enter, false);
+    expect(runtime.advanceWithoutRender(16), isFalse);
+    expect(runtime.isExitRequested(), isTrue);
+  });
+}
+
+Future<(EngineRuntime, List<EngineWindowAction>)> _openScript(
+  String source,
+) async {
+  final library = Platform.environment['ART3M1S_RNSCRIPTER_LIBRARY'];
+  if (library == null || !File(library).existsSync()) {
+    throw StateError(
+      'Set ART3M1S_RNSCRIPTER_LIBRARY to the native host library.',
+    );
+  }
+  final root = Directory.systemTemp.createTempSync('art3m1s-rns-script-menu-');
+  addTearDown(() => root.deleteSync(recursive: true));
+  File('${root.path}/0.txt').writeAsStringSync(source);
+  final windowActions = <EngineWindowAction>[];
+  late final EngineRuntime runtime;
+  runtime = EngineRuntimeFactory.create(
+    engine: GameEngineKind.rnscripter,
+    onWindowAction: (action) {
+      windowActions.add(action);
+      runtime.setWindowStateBits(
+        fullscreen: action == EngineWindowAction.enterFullscreen,
+      );
+    },
+  );
+  addTearDown(runtime.shutdown);
+  await runtime.initialize();
+  final script = await runtime.prepareProject(
+    projectPath: root.path,
+    isArchive: false,
+    environmentPatchEnabled: false,
+    platform: 'MACOS',
+  );
+  expect(await runtime.loadProjectBytes(script!), isTrue);
+  expect(runtime.advanceWithoutRender(0), isTrue);
+
+  return (runtime, windowActions);
 }
