@@ -31,6 +31,8 @@ while IFS= read -r command; do
             ;;
         *'"type":"key","scancode":43,"down":true'*) printf '%s\n' tab-down >> "$3/events" ;;
         *'"type":"key","scancode":43,"down":false'*) printf '%s\n' tab-up >> "$3/events" ;;
+        *'"type":"key","scancode":82,"down":true'*) printf '%s\n' arrow-down >> "$3/events" ;;
+        *'"type":"key","scancode":82,"down":false'*) printf '%s\n' arrow-up >> "$3/events" ;;
         *'"type":"quit"'*) exit 0 ;;
     esac
 done
@@ -185,6 +187,9 @@ end
         'the returning game regained keyboard focus',
       );
       final gameFocus = FocusManager.instance.primaryFocus;
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus, same(gameFocus));
       await tester.sendKeyDownEvent(LogicalKeyboardKey.tab);
       await tester.pump();
       await tester.sendKeyUpEvent(LogicalKeyboardKey.tab);
@@ -262,6 +267,8 @@ end
       );
       expect(events('tab-down'), 1);
       expect(events('tab-up'), 1);
+      expect(events('arrow-down'), 0);
+      expect(events('arrow-up'), 0);
     } finally {
       if (held.existsSync()) held.deleteSync();
       if (holdResume.existsSync()) holdResume.deleteSync();

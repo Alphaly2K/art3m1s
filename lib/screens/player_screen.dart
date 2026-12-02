@@ -2206,24 +2206,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       return KeyEventResult.ignored;
     }
 
-    if (_bridge is RenpyEngineRuntime || _bridge is RnscripterEngineRuntime) {
-      if (!_canSendGameInput) {
-        // Keep Flutter focus traversal from taking focus during handoff.
-        return event.logicalKey == LogicalKeyboardKey.tab
-            ? KeyEventResult.handled
-            : KeyEventResult.ignored;
-      }
-      final key = event.physicalKey;
-      if (event is KeyDownEvent) {
-        if (event.synthesized) return KeyEventResult.handled;
-        _sessionHeldKeys.add(key);
-      } else if (event is KeyUpEvent) {
-        if (!_sessionHeldKeys.remove(key)) return KeyEventResult.handled;
-      } else if (event is KeyRepeatEvent && !_sessionHeldKeys.contains(key)) {
-        return KeyEventResult.handled;
-      }
-    }
-
     final vk =
         _virtualKey(event.logicalKey) ??
         (widget.engine == GameEngineKind.renpy ||
@@ -2238,6 +2220,22 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                 _ => null,
               }
             : null);
+    if (_bridge is RenpyEngineRuntime || _bridge is RnscripterEngineRuntime) {
+      if (!_canSendGameInput) {
+        // Keep game keys from triggering Flutter shortcuts during handoff.
+        return vk == null ? KeyEventResult.ignored : KeyEventResult.handled;
+      }
+      final key = event.physicalKey;
+      if (event is KeyDownEvent) {
+        if (event.synthesized) return KeyEventResult.handled;
+        _sessionHeldKeys.add(key);
+      } else if (event is KeyUpEvent) {
+        if (!_sessionHeldKeys.remove(key)) return KeyEventResult.handled;
+      } else if (event is KeyRepeatEvent && !_sessionHeldKeys.contains(key)) {
+        return KeyEventResult.handled;
+      }
+    }
+
     if (event is KeyDownEvent || event is KeyRepeatEvent) {
       final engine = _bridge;
       if (vk != null) engine.feedKey(vk, true);
