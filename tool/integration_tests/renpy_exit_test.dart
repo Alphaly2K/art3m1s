@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show AppExitResponse;
+import 'dart:ui' as ui show AppExitResponse, Image;
 
 import 'package:art3m1s/controllers/ps5_game_sessions.dart';
 import 'package:art3m1s/engine/engine_runtime.dart';
@@ -45,6 +45,80 @@ done
 
 void main() {
   final binding = LiveTestWidgetsFlutterBinding();
+  testWidgets('a frame decoded during pause cannot replace the game image', (
+    tester,
+  ) async {
+    final root = await _prepareSdk(binding);
+    final project = Directory.fromUri(root.uri.resolve('game/'));
+    File.fromUri(
+      project.uri.resolve('game/script.rpy'),
+    ).createSync(recursive: true);
+    File.fromUri(project.uri.resolve('resident')).createSync();
+
+    final image = find.descendant(
+      of: find.byType(PlayerScreen),
+      matching: find.byType(RawImage),
+    );
+    ui.Image? currentFrame() =>
+        tester.widgetList<RawImage>(image).firstOrNull?.image;
+    Future<void> until(bool Function() check, String reason) async {
+      final clock = Stopwatch()..start();
+      while (!check() && clock.elapsed < const Duration(seconds: 4)) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(check(), isTrue, reason: reason);
+    }
+
+    final onImageCreate = ui.Image.onCreate;
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: PlayerScreen(
+            gameId: 'decode-on-pause',
+            projectPath: project.path,
+            source: GameSource.directory,
+            engine: GameEngineKind.renpy,
+            translationEnabled: false,
+            translationPatchPath: '',
+            environmentPatchEnabled: false,
+            addedAt: DateTime(2026),
+          ),
+        ),
+      ),
+    );
+    try {
+      await until(() => currentFrame() != null, 'the first frame appeared');
+      final previousFrame = currentFrame();
+      ui.Image? lateFrame;
+      ui.Image.onCreate = (decoded) {
+        onImageCreate?.call(decoded);
+        if (decoded.width != 1 || decoded.height != 1 || lateFrame != null) {
+          return;
+        }
+        lateFrame = decoded;
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      };
+      await until(() => lateFrame != null, 'another game frame was decoded');
+      await tester.pump();
+      expect(
+        identical(currentFrame(), previousFrame),
+        isTrue,
+        reason: 'the late frame must not replace the last presented frame',
+      );
+      expect(lateFrame!.debugDisposed, isTrue);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await until(
+        () => currentFrame() != null && currentFrame() != previousFrame,
+        'a fresh frame appeared after resume',
+      );
+    } finally {
+      ui.Image.onCreate = onImageCreate;
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await binding.handleRequestAppExit();
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  }, skip: !Platform.isMacOS && !Platform.isLinux);
   testWidgets('app exit waits for resident and detached Ren’Py processes', (
     tester,
   ) async {
@@ -100,7 +174,7 @@ void main() {
       );
     }
 
-    Future<AppExitResponse>? exit;
+    Future<ui.AppExitResponse>? exit;
     try {
       await activate(outgoing);
       await activate(active);
@@ -125,7 +199,7 @@ void main() {
       );
       expect(exitReady, isFalse, reason: 'the active child is still closing');
       marker(active, 'hold-quit').deleteSync();
-      expect(await exit, AppExitResponse.exit);
+      expect(await exit, ui.AppExitResponse.exit);
       expect(marker(active, 'quit-finished').existsSync(), isTrue);
 
       await tester.pumpWidget(const SizedBox.shrink());
@@ -144,7 +218,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(exitReady, isFalse, reason: 'the detached child is still closing');
       marker(detached, 'hold-quit').deleteSync();
-      expect(await exit, AppExitResponse.exit);
+      expect(await exit, ui.AppExitResponse.exit);
       expect(marker(detached, 'quit-finished').existsSync(), isTrue);
     } finally {
       for (final game in [outgoing, active, detached]) {

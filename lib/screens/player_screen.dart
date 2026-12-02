@@ -138,6 +138,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   bool _sharedTextureResizePending = false;
   Timer? _sharedTextureResizeTimer;
   bool _frameInFlight = false;
+  int _pixelFrameGeneration = 0;
   bool _closing = false;
   GameEntry? _activeConfig;
   int _stageW = 1280;
@@ -990,6 +991,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       _nextFrameUs = _frameClock.elapsedMicroseconds;
       _gameTicker.start();
     } else if (_gameTicker.isActive) {
+      _pixelFrameGeneration++;
       _gameTicker.stop();
     }
   }
@@ -1140,9 +1142,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     int nowUs,
     int dueTicks,
   ) async {
+    final generation = _pixelFrameGeneration;
     try {
       final pixels = await runtime.advancePixelBatch(_dueFrameDeltas(dueTicks));
-      if (!mounted || _closing) {
+      if (!mounted || _closing || generation != _pixelFrameGeneration) {
         _frameInFlight = false;
         return;
       }
@@ -1204,10 +1207,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final density = runtime is SenaEngineRuntime ? runtime.frameDensity : 1;
     final w = _stageW * density;
     final h = _stageH * density;
+    // Decoding can complete after the ticker has stopped and restarted.
+    final generation = _pixelFrameGeneration;
     try {
       ui.decodeImageFromPixels(pixels, w, h, ui.PixelFormat.rgba8888, (image) {
         try {
-          if (!mounted) {
+          if (!mounted || _closing || generation != _pixelFrameGeneration) {
             image.dispose();
             return;
           }
