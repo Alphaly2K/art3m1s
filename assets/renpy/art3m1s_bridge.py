@@ -524,7 +524,10 @@ class Bridge:
         self.suspended = suspended
         self.clock.set_suspended(suspended)
         if suspended:
-            audio.pause_all()
+            # Video pause accounting uses the last native clock sample.
+            with audio.lock:
+                audio.advance_time()
+                audio.pause_all()
             timers = (core.PERIODIC, core.REDRAW, core.TIMEEVENT)
             for event in timers:
                 pygame.time.set_timer(event, 0)
@@ -537,6 +540,7 @@ class Bridge:
                 remaining = min(interface.timeout_time - core.get_time(), 3600)
                 pygame.time.set_timer(core.TIMEEVENT, max(1, int(remaining * 1000 + 1)))
             with audio.lock:
+                audio.advance_time()
                 audio.unpause_all()
                 # The SDK also resumes the decoders of script-paused channels.
                 for channel in audio.all_channels:

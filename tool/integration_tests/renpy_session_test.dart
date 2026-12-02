@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:art3m1s/controllers/ps5_game_sessions.dart';
 import 'package:art3m1s/engine/backends/renpy/renpy_engine_runtime.dart';
+import 'package:art3m1s/engine/engine_runtime.dart';
 import 'package:art3m1s/models/game_engine.dart';
 import 'package:art3m1s/models/game_entry.dart';
 import 'package:art3m1s/screens/player_screen.dart';
@@ -179,6 +180,77 @@ void main() {
     },
     skip: !Platform.isMacOS && !Platform.isLinux,
   );
+
+  test('Ren’Py resumes a movie at the paused frame', () async {
+    final sdk = Platform.environment['RENPY_TEST_SDK'];
+    if (sdk == null || sdk.isEmpty) {
+      throw StateError('Set RENPY_TEST_SDK to a native Ren’Py 8 SDK root.');
+    }
+    final project = Directory.systemTemp.createTempSync('art3m1s-renpy-movie-');
+    addTearDown(() => project.deleteSync(recursive: true));
+    final game = Directory.fromUri(project.uri.resolve('game/'))..createSync();
+    File.fromUri(game.uri.resolve('script.rpy')).writeAsStringSync('''
+define config.screen_width = 128
+define config.screen_height = 72
+define config.save_directory = None
+image probe = Movie(play='probe.webm', loop=False)
+screen probe_view():
+    add 'probe'
+label start:
+    scene expression Solid('#000000')
+    call screen probe_view
+''');
+    // The clip's gray level rises by 20 per second, with a continuous tone.
+    File(
+      'tool/integration_tests/fixtures/renpy_pause.webm',
+    ).copySync(game.uri.resolve('probe.webm').toFilePath());
+    // ignore: invalid_use_of_visible_for_testing_member
+    SharedPreferences.setMockInitialValues({
+      RenpyEngineRuntime.sdkPreferenceKey: sdk,
+    });
+    final runtime = RenpyEngineRuntime();
+    addTearDown(runtime.close);
+    await runtime.prepareProject(
+      projectPath: project.path,
+      isArchive: false,
+      environmentPatchEnabled: false,
+      platform: 'TEST',
+    );
+    expect(await runtime.loadProjectBytes(Uint8List(0)), isTrue);
+
+    Future<int> nextGray() async {
+      final elapsed = Stopwatch()..start();
+      while (elapsed.elapsed < const Duration(seconds: 5)) {
+        final pixels = runtime.advanceAndRender(16);
+        if (pixels != null) {
+          final center =
+              runtime.stageHeight ~/ 2 * runtime.stageWidth +
+              runtime.stageWidth ~/ 2;
+          return pixels[center * 4];
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      throw StateError('Ren’Py did not provide a movie frame.');
+    }
+
+    final startup = Stopwatch()..start();
+    var before = await nextGray();
+    while (before < 24 && startup.elapsed < const Duration(seconds: 5)) {
+      before = await nextGray();
+    }
+    expect(before, inInclusiveRange(24, 65));
+    await runtime.setSessionState(EngineSessionState.frozen);
+    await runtime.waitForPlaybackToStop();
+    await Future<void>.delayed(const Duration(seconds: 3));
+    await runtime.setSessionState(EngineSessionState.active);
+
+    for (var i = 0; i < 9; i++) {
+      final after = await nextGray();
+      expect(after, inInclusiveRange(before - 3, before + 25));
+      if (i == 8) expect(after, greaterThan(before));
+      await Future<void>.delayed(const Duration(milliseconds: 55));
+    }
+  });
 
   testWidgets('Ren’Py stays resident through the menu and game switches', (
     tester,
