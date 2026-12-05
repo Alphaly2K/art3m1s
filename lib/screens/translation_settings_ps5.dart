@@ -17,6 +17,7 @@ class Ps5TranslationSettingsScreen extends ConsumerStatefulWidget {
 
 class _Ps5TranslationSettingsScreenState
     extends ConsumerState<Ps5TranslationSettingsScreen> {
+  late final SettingsNotifier _settingsNotifier;
   late TranslationSettings _value;
   late final TextEditingController _endpoint;
   late final TextEditingController _apiKey;
@@ -28,6 +29,7 @@ class _Ps5TranslationSettingsScreenState
   @override
   void initState() {
     super.initState();
+    _settingsNotifier = ref.read(settingsProvider.notifier);
     _value = ref.read(settingsProvider).translation;
     _endpoint = TextEditingController(text: _value.endpoint);
     _apiKey = TextEditingController(text: _value.apiKey);
@@ -39,8 +41,7 @@ class _Ps5TranslationSettingsScreenState
   @override
   void dispose() {
     if (_saveTimer?.isActive ?? false) {
-      final notifier = ref.read(settingsProvider.notifier);
-      unawaited(notifier.setTranslation(_value));
+      unawaited(_settingsNotifier.setTranslation(_value));
     }
     _saveTimer?.cancel();
     _endpoint.dispose();
@@ -55,11 +56,11 @@ class _Ps5TranslationSettingsScreenState
     setState(() => _value = value);
     _saveTimer?.cancel();
     if (immediate) {
-      unawaited(ref.read(settingsProvider.notifier).setTranslation(value));
+      unawaited(_settingsNotifier.setTranslation(value));
       return;
     }
     _saveTimer = Timer(const Duration(milliseconds: 320), () {
-      unawaited(ref.read(settingsProvider.notifier).setTranslation(_value));
+      unawaited(_settingsNotifier.setTranslation(_value));
     });
   }
 
@@ -156,6 +157,7 @@ class _Ps5TranslationSettingsScreenState
                         label: '工作模式',
                         caption: '选择关闭、使用对照文件或在线服务',
                         trailing: _value.mode.label,
+                        autofocus: true,
                         onPressed: _pickMode,
                       ),
                     ],

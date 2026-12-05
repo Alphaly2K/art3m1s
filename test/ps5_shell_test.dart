@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:art3m1s/adaptive/ps5_chrome.dart';
+import 'package:art3m1s/adaptive/ps5_menu.dart';
 import 'package:art3m1s/controllers/ps5_input.dart';
 import 'package:art3m1s/models/game_engine.dart';
 import 'package:art3m1s/models/game_entry.dart';
@@ -8,7 +9,9 @@ import 'package:art3m1s/providers/library_provider.dart';
 import 'package:art3m1s/services/storage_service.dart';
 import 'package:art3m1s/shell/ps5_game_library.dart';
 import 'package:art3m1s/shell/ps5_shell.dart';
+import 'package:art3m1s/widgets/ps5_big_screen_intro.dart';
 import 'package:art3m1s/widgets/ps5_file_picker.dart';
+import 'package:art3m1s/widgets/render_resolution_dialog.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -142,7 +145,10 @@ void main() {
         child: const Ps5ShellApp(),
       ),
     );
-    await tester.pump(const Duration(milliseconds: 2100));
+    await tester.pump();
+    await tester.pump(
+      ps5BigScreenIntroDuration + const Duration(milliseconds: 50),
+    );
 
     expect(find.text('Media'), findsNothing);
     expect(find.text('资源库'), findsOneWidget);
@@ -340,7 +346,13 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 220));
     expect(find.byKey(const ValueKey('ps5-list-menu')), findsOneWidget);
-    expect(find.text('开始游戏'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('ps5-list-menu')),
+        matching: find.text('开始游戏'),
+      ),
+      findsOneWidget,
+    );
     expect(find.byType(PopupMenuItem<int>), findsNothing);
     final heroMenu = tester.getRect(
       find.byKey(const ValueKey('ps5-list-menu')),
@@ -597,7 +609,10 @@ void main() {
         ),
       ),
     );
-    await tester.pump(const Duration(milliseconds: 2100));
+    await tester.pump();
+    await tester.pump(
+      ps5BigScreenIntroDuration + const Duration(milliseconds: 50),
+    );
 
     // 首页按 Esc：不退出。
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -658,6 +673,473 @@ void main() {
     await tester.pump();
     expect(exitCalls, 1);
   });
+
+  testWidgets(
+    'search jumps to game without filtering and B exits content mode',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await tester.binding.setSurfaceSize(const Size(1600, 1000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            libraryProvider.overrideWith(
+              (ref) => _FakeLibraryNotifier([
+                GameEntry(
+                  name: 'Game Alpha',
+                  path: '/tmp/game-alpha',
+                  source: GameSource.directory,
+                  engine: GameEngineKind.art3m1s,
+                  addedAt: DateTime(2026, 9, 13),
+                ),
+                GameEntry(
+                  name: 'Game Beta',
+                  path: '/tmp/game-beta',
+                  source: GameSource.directory,
+                  engine: GameEngineKind.art3m1s,
+                  addedAt: DateTime(2026, 9, 14),
+                ),
+              ]),
+            ),
+          ],
+          child: const Ps5ShellApp(),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(
+        ps5BigScreenIntroDuration + const Duration(milliseconds: 50),
+      );
+
+      // 打开搜索并选择 Game Alpha：轮播应跳转到该项，且仍可切回 Game Beta。
+      await tester.tap(find.byTooltip('搜索'));
+      await tester.pump();
+      await tester.tap(
+        find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.text('Game Alpha'),
+            )
+            .last,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 550));
+      expect(find.text('Game Alpha'), findsWidgets);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 550));
+      expect(find.text('Game Beta'), findsWidgets);
+
+      // Tab 进入内容区后按手柄 B 键应返回轮播。
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(
+        tester
+            .widget<AnimatedOpacity>(
+              find.byKey(const ValueKey('ps5-home-top-bar-opacity')),
+            )
+            .opacity,
+        0,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        tester
+            .widget<AnimatedOpacity>(
+              find.byKey(const ValueKey('ps5-home-top-bar-opacity')),
+            )
+            .opacity,
+        1,
+      );
+    },
+  );
+
+  testWidgets('PS5 render resolution dialog renders and dismisses with B', (
+    tester,
+  ) async {
+    ({int width, int height})? result = (width: 1, height: 1);
+    await tester.pumpWidget(
+      Ps5ChromeScope(
+        enabled: true,
+        child: MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () async {
+                  result = await showPs5RenderResolutionDialog(
+                    context,
+                    width: 1920,
+                    height: 1080,
+                  );
+                },
+                child: const Text('open-resolution'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open-resolution'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('自定义输出分辨率'), findsOneWidget);
+    expect(find.byType(Ps5Field), findsNWidgets(2));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
+    await tester.pumpAndSettle();
+    expect(find.text('自定义输出分辨率'), findsNothing);
+    expect(result, isNull);
+  });
+
+  testWidgets('PS5 list menu does not focus disabled footer on down arrow', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => showPs5ListMenu<String>(
+                context,
+                sections: const [
+                  Ps5MenuSection(
+                    items: [Ps5MenuItem(id: 'sort', label: '排序方式')],
+                  ),
+                ],
+                footerLabel: '重置筛选',
+                footerEnabled: false,
+              ),
+              child: const Text('open-menu'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open-menu'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('ps5-menu-item-sort')),
+        matching: find.byKey(const ValueKey('ps5-menu-selected')),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('ps5-menu-item-sort')),
+        matching: find.byKey(const ValueKey('ps5-menu-selected')),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+    'PS5 file picker ignores files in directory mode and opens directories in file mode',
+    (tester) async {
+      final root = Directory.systemTemp.createTempSync('ps5-picker-modes');
+      final sub = Directory('${root.path}${Platform.pathSeparator}sub')
+        ..createSync();
+      File('${root.path}${Platform.pathSeparator}notes.txt').createSync();
+      File('${sub.path}${Platform.pathSeparator}inner.json').createSync();
+      addTearDown(() {
+        if (root.existsSync()) root.deleteSync(recursive: true);
+      });
+
+      Future<void> waitForText(String text) async {
+        for (var attempt = 0; attempt < 20; attempt++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+          await tester.pump();
+          if (find.text(text).evaluate().isNotEmpty) return;
+        }
+        fail('Timed out waiting for $text');
+      }
+
+      String? dirResult;
+      String? fileResult;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Ps5ChromeScope(
+            enabled: true,
+            child: Builder(
+              builder: (context) => Scaffold(
+                body: Column(
+                  children: [
+                    TextButton(
+                      onPressed: () async {
+                        dirResult = await showPs5FilePicker(
+                          context,
+                          mode: Ps5FilePickerMode.directory,
+                          title: '选择目录',
+                          initialDirectory: root.path,
+                        );
+                      },
+                      child: const Text('open-dir'),
+                    ),
+                    TextButton(
+                      onPressed: () async {
+                        fileResult = await showPs5FilePicker(
+                          context,
+                          mode: Ps5FilePickerMode.file,
+                          title: '选择文件',
+                          initialDirectory: root.path,
+                          allowedExtensions: const {'json'},
+                        );
+                      },
+                      child: const Text('open-file'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // 目录模式下点击文件不应选中或返回文件路径。
+      await tester.tap(find.text('open-dir'));
+      await tester.pump();
+      await waitForText('notes.txt');
+      await tester.tap(find.text('notes.txt'));
+      await tester.pump();
+      await tester.tap(find.text('选择当前文件夹'));
+      await tester.pumpAndSettle();
+      expect(dirResult, root.path);
+
+      // 文件模式下对子目录按确认键应进入子目录。
+      await tester.tap(find.text('open-file'));
+      await tester.pump();
+      await waitForText('sub');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonA);
+      await waitForText('inner.json');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonA);
+      await tester.pumpAndSettle();
+      expect(fileResult, '${sub.path}${Platform.pathSeparator}inner.json');
+    },
+  );
+
+  testWidgets('Big Screen intro plays, blocks input, and unmounts cleanly', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.binding.setSurfaceSize(const Size(1600, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          libraryProvider.overrideWith(
+            (ref) => _FakeLibraryNotifier([
+              GameEntry(
+                name: 'Intro sample',
+                path: '/tmp/intro-sample',
+                source: GameSource.directory,
+                engine: GameEngineKind.art3m1s,
+                addedAt: DateTime(2026, 9, 13),
+              ),
+            ]),
+          ),
+        ],
+        child: const Ps5ShellApp(),
+      ),
+    );
+
+    final introFinder = find.byKey(const ValueKey('ps5-big-screen-intro'));
+    expect(introFinder, findsOneWidget);
+    expect(
+      find.descendant(of: introFinder, matching: find.byType(Text)),
+      findsNothing,
+    );
+    // 过场在开机音效开始播放后的下一帧起步。
+    await tester.pump();
+
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(introFinder, findsOneWidget);
+    await tester.tap(find.byTooltip('搜索'), warnIfMissed: false);
+    await tester.pump();
+    expect(find.text('搜索游戏库'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(find.text('添加游戏'), findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 550));
+    expect(introFinder, findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 2650));
+    expect(introFinder, findsNothing);
+
+    final carousel = tester.widget<Focus>(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Focus &&
+            widget.focusNode?.debugLabel == 'PS5 home carousel',
+      ),
+    );
+    expect(carousel.focusNode?.hasFocus, isTrue);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('添加游戏'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'home shows only the 8 most recent games and search opens older games in library',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await tester.binding.setSurfaceSize(const Size(1600, 1000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final entries = [
+        for (var i = 1; i <= 10; i++)
+          GameEntry(
+            name: 'Recent Game $i',
+            path: '/tmp/recent-$i',
+            source: GameSource.directory,
+            engine: GameEngineKind.art3m1s,
+            addedAt: DateTime(2026, 9, i),
+            // 让最早加入的 1 号最近游玩过，验证按 lastPlayedAt ?? addedAt 排序。
+            lastPlayedAt: i == 1 ? DateTime(2026, 10, 1) : null,
+          ),
+      ];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            libraryProvider.overrideWith(
+              (ref) => _FakeLibraryNotifier(entries),
+            ),
+          ],
+          child: const Ps5ShellApp(),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(
+        ps5BigScreenIntroDuration + const Duration(milliseconds: 50),
+      );
+
+      // 主页仅显示最近游玩/添加的前 8 个（1、10..4），2 和 3 不在主页。
+      expect(
+        find.byKey(const ValueKey('ps5-game-tile-/tmp/recent-1')),
+        findsOneWidget,
+      );
+      for (var i = 4; i <= 10; i++) {
+        expect(
+          find.byKey(ValueKey('ps5-game-tile-/tmp/recent-$i')),
+          findsOneWidget,
+        );
+      }
+      expect(
+        find.byKey(const ValueKey('ps5-game-tile-/tmp/recent-2')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('ps5-game-tile-/tmp/recent-3')),
+        findsNothing,
+      );
+
+      // 资源库仍包含全部 10 个游戏。
+      await tester.tap(find.text('资源库'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 470));
+      expect(find.text('全部：10'), findsOneWidget);
+
+      // 回到主页后搜索不在前 8 内的旧游戏，应切到资源库并定位到该卡片。
+      await tester.tap(find.text('主页'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 470));
+      await tester.tap(find.byTooltip('搜索'));
+      await tester.pump();
+      await tester.tap(
+        find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.text('Recent Game 2'),
+            )
+            .last,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(
+        find.byKey(const ValueKey('ps5-game-library-page')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('ps5-game-library-tile-/tmp/recent-2')),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'selecting add game switches to dedicated add backdrop without keeping previous game state',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await tester.binding.setSurfaceSize(const Size(1600, 1000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            libraryProvider.overrideWith(
+              (ref) => _FakeLibraryNotifier([
+                GameEntry(
+                  name: 'Game With Shot',
+                  path: '/tmp/game-with-shot',
+                  source: GameSource.directory,
+                  engine: GameEngineKind.art3m1s,
+                  addedAt: DateTime(2026, 9, 13),
+                  screenshotPath: File(
+                    'assets/branding/art3m1s-logo-v1.png',
+                  ).absolute.path,
+                ),
+              ]),
+            ),
+          ],
+          child: const Ps5ShellApp(),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(
+        ps5BigScreenIntroDuration + const Duration(milliseconds: 50),
+      );
+
+      expect(
+        find.byKey(const ValueKey('ps5-hero-/tmp/game-with-shot')),
+        findsOneWidget,
+      );
+      expect(find.text('上次游玩'), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump(const Duration(milliseconds: 350));
+
+      expect(find.byKey(const ValueKey('ps5-hero-add')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('ps5-hero-/tmp/game-with-shot')),
+        findsNothing,
+      );
+      expect(find.text('上次游玩'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('ps5-home-screenshot-/tmp/game-with-shot')),
+        findsNothing,
+      );
+      expect(find.text('导入本地游戏项目'), findsOneWidget);
+      expect(find.text('选择游戏文件夹'), findsOneWidget);
+    },
+  );
 }
 
 class _FakeLibraryNotifier extends LibraryNotifier {

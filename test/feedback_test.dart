@@ -84,4 +84,36 @@ void main() {
     await tester.pump();
     expect(find.text('正在导入游戏'), findsNothing);
   });
+
+  testWidgets('blocking progress uses PS5 panel in big screen mode', (
+    tester,
+  ) async {
+    late BuildContext overlayContext;
+    await tester.pumpWidget(
+      Ps5ChromeScope(
+        enabled: true,
+        child: MaterialApp(
+          home: Builder(
+            builder: (context) {
+              overlayContext = context;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      ),
+    );
+
+    final progress = showBlockingProgress(
+      overlayContext,
+      title: '正在导入游戏',
+      message: '请稍候…',
+    );
+    expect(progress, isNotNull);
+    await tester.pump();
+    expect(find.byType(Ps5Panel), findsOneWidget);
+    expect(find.text('请稍候…'), findsOneWidget);
+
+    progress!.close();
+    await tester.pump();
+  });
 }

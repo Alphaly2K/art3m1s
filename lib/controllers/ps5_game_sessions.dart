@@ -73,6 +73,25 @@ class Ps5GameSessionRegistry {
   }
 
   void remove(String gameId) => _sessions.remove(gameId);
+
+  bool syncLibrary(List<GameEntry> library) {
+    final byId = {for (final entry in library) entry.id: entry};
+    var changed = false;
+    for (final id in _sessions.keys.toList()) {
+      final updated = byId[id];
+      if (updated == null) {
+        _sessions.remove(id);
+        changed = true;
+      } else {
+        final current = _sessions[id]!;
+        if (!identical(current.entry, updated)) {
+          _sessions[id] = current.copyWith(entry: updated);
+          changed = true;
+        }
+      }
+    }
+    return changed;
+  }
 }
 
 /// Defers starts and resumes until outgoing runtimes stop playback.
@@ -109,12 +128,14 @@ class Ps5GameSessionScope extends InheritedWidget {
     required this.activeSessionId,
     required this.sessionIds,
     required this.activate,
+    this.closeSession,
     required super.child,
   });
 
   final String? activeSessionId;
   final Set<String> sessionIds;
   final ValueChanged<GameEntry> activate;
+  final ValueChanged<String>? closeSession;
 
   bool contains(String gameId) => sessionIds.contains(gameId);
 
@@ -126,6 +147,7 @@ class Ps5GameSessionScope extends InheritedWidget {
   bool updateShouldNotify(Ps5GameSessionScope oldWidget) {
     return activeSessionId != oldWidget.activeSessionId ||
         sessionIds.length != oldWidget.sessionIds.length ||
-        !sessionIds.containsAll(oldWidget.sessionIds);
+        !sessionIds.containsAll(oldWidget.sessionIds) ||
+        closeSession != oldWidget.closeSession;
   }
 }

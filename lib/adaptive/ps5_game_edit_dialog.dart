@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,8 +10,8 @@ import '../models/game_engine.dart';
 import '../models/input_gate.dart';
 import '../models/render_backend.dart';
 import '../screens/translation_font_picker.dart';
-import '../services/app_info.dart';
 import '../engine/assets/project_cover_images.dart';
+import '../widgets/ps5_cover_art.dart';
 import '../widgets/ps5_file_picker.dart';
 import 'project_cover_picker.dart';
 import 'ps5_chrome.dart';
@@ -286,8 +287,8 @@ class _Ps5GameEditDialogState extends State<Ps5GameEditDialog> {
     final showFontOverride = fields.contains(GameSettingField.fontOverride);
     final showReportedOs = fields.contains(GameSettingField.reportedOs);
     final size = MediaQuery.sizeOf(context);
-    final width = (size.width - 72).clamp(620.0, 720.0);
-    final height = (size.height - 64).clamp(560.0, 760.0);
+    final width = math.min(720.0, math.max(0.0, size.width - 48));
+    final height = math.min(760.0, math.max(0.0, size.height - 48));
 
     return Focus(
       autofocus: false,
@@ -318,7 +319,6 @@ class _Ps5GameEditDialogState extends State<Ps5GameEditDialog> {
                           icon: Icons.close_rounded,
                           tooltip: '关闭',
                           sound: Ps5UiSound.back,
-                          autofocus: true,
                           onPressed: () => Navigator.of(context).pop(),
                         ),
                         const SizedBox(width: 12),
@@ -375,20 +375,21 @@ class _Ps5GameEditDialogState extends State<Ps5GameEditDialog> {
                                             fit: BoxFit.cover,
                                             width: double.infinity,
                                           )
-                                        : const DecoratedBox(
-                                            decoration: BoxDecoration(
-                                              color: Color(0x66101620),
-                                            ),
-                                            child: Center(
-                                              child: Image(
-                                                image: AssetImage(
-                                                  AppInfo.logoAsset,
-                                                ),
-                                                width: 48,
-                                                height: 48,
-                                                fit: BoxFit.cover,
-                                              ),
-                                            ),
+                                        : ValueListenableBuilder<
+                                            TextEditingValue
+                                          >(
+                                            valueListenable: _name,
+                                            builder: (context, value, _) {
+                                              final title = value.text.trim();
+                                              return Ps5CoverFallback(
+                                                title: title.isEmpty
+                                                    ? widget.initialName
+                                                    : title,
+                                                engineLabel:
+                                                    widget.engine.label,
+                                                showTitle: false,
+                                              );
+                                            },
                                           ),
                                   ),
                                 ),
@@ -402,6 +403,7 @@ class _Ps5GameEditDialogState extends State<Ps5GameEditDialog> {
                                       controller: _name,
                                       label: '显示名称',
                                       hintText: '输入项目名称',
+                                      autofocus: true,
                                       onChanged: (_) => setState(() {}),
                                     ),
                                     const SizedBox(height: 16),
@@ -549,7 +551,7 @@ class _Ps5GameEditDialogState extends State<Ps5GameEditDialog> {
                                                 (
                                                   value: option.key,
                                                   label: option.value,
-                                                  caption: '',
+                                                  caption: null,
                                                 ),
                                             ],
                                           );

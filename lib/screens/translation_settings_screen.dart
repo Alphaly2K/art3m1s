@@ -5,12 +5,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_miuix/miuix.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../adaptive/ps5_chrome.dart';
 import '../models/translation_settings.dart';
 import '../providers/settings_provider.dart';
 import 'translation_settings_cupertino.dart';
 import 'translation_settings_fluent.dart';
 import 'translation_settings_macos.dart';
 import 'translation_settings_miuix.dart';
+import 'translation_settings_ps5.dart';
 
 /// 文本翻译设置页。按平台分发到对应的原生实现，与其它设置页保持一致的观感：
 /// macOS → macos_ui、Windows → fluent_ui、iOS → cupertino、Linux/Android → Material。
@@ -19,6 +21,7 @@ class TranslationSettingsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (usesPs5Chrome(context)) return const Ps5TranslationSettingsScreen();
     if (Platform.isMacOS) return const MacosTranslationSettingsScreen();
     if (Platform.isWindows) return const FluentTranslationSettingsScreen();
     if (Platform.isIOS) return const CupertinoTranslationSettingsScreen();

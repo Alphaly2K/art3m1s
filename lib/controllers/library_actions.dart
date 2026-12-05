@@ -531,6 +531,17 @@ class LibraryActions {
     if (candidates.length == 1) return candidates.single;
     if (!forceChoice && candidates.contains(current)) return current;
     if (!context.mounted) return null;
+    if (usesPs5Chrome(context)) {
+      return showPs5OptionPicker<String>(
+        context,
+        title: '选择 KRKR 启动 XP3',
+        selected: candidates.contains(current) ? current : candidates.first,
+        options: [
+          for (final name in candidates)
+            (value: name, label: name, caption: null),
+        ],
+      );
+    }
     return showDialog<String>(
       context: context,
       builder: (dialogContext) => Theme(
@@ -682,6 +693,7 @@ class LibraryActions {
       builder: (_) => wrapPlayerRoute(
         PlayerScreen(
           gameId: configured.id,
+          title: configured.displayNameOrName,
           projectPath: configured.path,
           source: configured.source,
           engine: configured.engine,
@@ -785,9 +797,9 @@ class _ResolvedGameMetadata {
   final String? vndbId;
 }
 
-/// 玩家页面是 Material 组件树（Scaffold/SnackBar/对话框）。
-/// 在 MacosApp / CupertinoApp / FluentApp 壳下推入时需自带
-/// Theme + ScaffoldMessenger（Material 壳自身已提供）。
+/// 玩家页面是 Material 组件树（Scaffold/对话框）。
+/// 在 MacosApp / CupertinoApp / FluentApp 壳下推入时需自带 Theme，
+/// 不再包裹路由局部的 ScaffoldMessenger，以免退出播放器时销毁失败提示。
 Widget wrapPlayerRoute(Widget player) {
   if (!Platform.isMacOS && !Platform.isIOS && !Platform.isWindows) {
     return player;
@@ -800,6 +812,6 @@ Widget wrapPlayerRoute(Widget player) {
       ),
       useMaterial3: true,
     ),
-    child: ScaffoldMessenger(child: player),
+    child: player,
   );
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +15,7 @@ Future<String?> showPs5OnScreenKeyboard(
   String? hintText,
   bool obscureText = false,
   TextInputType? keyboardType,
+  int? maxLength,
 }) {
   return showGeneralDialog<String>(
     context: context,
@@ -28,6 +30,7 @@ Future<String?> showPs5OnScreenKeyboard(
         hintText: hintText,
         obscureText: obscureText,
         keyboardType: keyboardType,
+        maxLength: maxLength,
       );
     },
     transitionBuilder: (ctx, animation, secondaryAnimation, child) {
@@ -49,7 +52,6 @@ Future<String?> showPs5OnScreenKeyboard(
 const _activateShortcuts = <ShortcutActivator, Intent>{
   SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
   SingleActivator(LogicalKeyboardKey.numpadEnter): ActivateIntent(),
-  SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
   SingleActivator(LogicalKeyboardKey.gameButtonA): ActivateIntent(),
   SingleActivator(LogicalKeyboardKey.gameButton8): ActivateIntent(),
 };
@@ -61,6 +63,7 @@ class _Ps5OnScreenKeyboard extends StatefulWidget {
     this.hintText,
     this.obscureText = false,
     this.keyboardType,
+    this.maxLength,
   });
 
   final String title;
@@ -68,6 +71,7 @@ class _Ps5OnScreenKeyboard extends StatefulWidget {
   final String? hintText;
   final bool obscureText;
   final TextInputType? keyboardType;
+  final int? maxLength;
 
   @override
   State<_Ps5OnScreenKeyboard> createState() => _Ps5OnScreenKeyboardState();
@@ -85,15 +89,42 @@ class _Ps5OnScreenKeyboardState extends State<_Ps5OnScreenKeyboard> {
 
   bool get _numbersOnly => widget.keyboardType == TextInputType.number;
 
-  void _insert(String char) {
+  void _insert(String value) {
+    if (value.isEmpty) return;
+    var toInsert = value;
+    final limit = widget.maxLength;
+    if (limit != null) {
+      final remaining = limit - _text.length;
+      if (remaining <= 0) return;
+      if (toInsert.length > remaining) {
+        toInsert = toInsert.substring(0, remaining);
+      }
+    }
     Ps5UiSounds.confirm();
-    setState(() => _text += char);
+    setState(() => _text += toInsert);
   }
 
   void _backspace() {
     if (_text.isEmpty) return;
     Ps5UiSounds.confirm();
     setState(() => _text = _text.substring(0, _text.length - 1));
+  }
+
+  void _clear() {
+    if (_text.isEmpty) return;
+    Ps5UiSounds.confirm();
+    setState(() => _text = '');
+  }
+
+  Future<void> _pasteFromClipboard() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final raw = data?.text;
+    if (!mounted || raw == null || raw.isEmpty) return;
+    var sanitized = raw.replaceAll(RegExp(r'[\r\n]+'), '');
+    if (_numbersOnly) {
+      sanitized = sanitized.replaceAll(RegExp(r'[^0-9]'), '');
+    }
+    _insert(sanitized);
   }
 
   void _toggleCase() {
@@ -127,6 +158,12 @@ class _Ps5OnScreenKeyboardState extends State<_Ps5OnScreenKeyboard> {
       return KeyEventResult.handled;
     }
     final hardware = HardwareKeyboard.instance;
+    if ((hardware.isControlPressed || hardware.isMetaPressed) &&
+        !hardware.isAltPressed &&
+        key == LogicalKeyboardKey.keyV) {
+      unawaited(_pasteFromClipboard());
+      return KeyEventResult.handled;
+    }
     if (hardware.isControlPressed ||
         hardware.isMetaPressed ||
         hardware.isAltPressed) {
@@ -135,6 +172,13 @@ class _Ps5OnScreenKeyboardState extends State<_Ps5OnScreenKeyboard> {
     final character = event.character;
     if (character != null && character.isNotEmpty) {
       final code = character.codeUnitAt(0);
+      if (_numbersOnly) {
+        if (code >= 48 && code <= 57) {
+          _insert(character);
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      }
       if (code >= 32 && code != 127) {
         _insert(character);
         return KeyEventResult.handled;
@@ -146,63 +190,96 @@ class _Ps5OnScreenKeyboardState extends State<_Ps5OnScreenKeyboard> {
   @override
   Widget build(BuildContext context) {
     final display = widget.obscureText ? '•' * _text.length : _text;
+    final size = MediaQuery.sizeOf(context);
+    final maxWidth = math.min(
+      _numbersOnly ? 420.0 : 720.0,
+      math.max(0.0, size.width - 48),
+    );
     return Focus(
       autofocus: true,
       onKeyEvent: _handleKeyEvent,
       child: SafeArea(
         child: Align(
-          alignment: const Alignment(0, 0.45),
-          child: Ps5MenuPanel(
-            width: 720,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(22, 18, 22, 18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    widget.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Ps5Colors.menuMuted,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.6,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 12,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0x99101620),
-                      borderRadius: BorderRadius.circular(1),
-                    ),
-                    child: Row(
+          alignment: _numbersOnly
+              ? Alignment.center
+              : const Alignment(0, 0.45),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: maxWidth,
+                maxHeight: math.max(0.0, size.height - 48),
+              ),
+              child: Ps5MenuPanel(
+                width: maxWidth,
+                child: SingleChildScrollView(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(22, 18, 22, 18),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Expanded(
-                          child: Text(
-                            display.isEmpty ? (widget.hintText ?? '') : display,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: display.isEmpty
-                                  ? Ps5Colors.textMuted.withValues(alpha: 0.6)
-                                  : Ps5Colors.text,
-                              fontSize: 17,
-                            ),
+                        Text(
+                          widget.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Ps5Colors.menuMuted,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0.6,
                           ),
                         ),
-                        const _BlinkingCursor(),
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0x99101620),
+                            borderRadius: BorderRadius.circular(1),
+                          ),
+                          child: Row(
+                            children: [
+                              if (display.isEmpty) ...[
+                                const _BlinkingCursor(),
+                                Expanded(
+                                  child: Text(
+                                    widget.hintText ?? '',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: Ps5Colors.textMuted.withValues(
+                                        alpha: 0.6,
+                                      ),
+                                      fontSize: 17,
+                                    ),
+                                  ),
+                                ),
+                              ] else ...[
+                                Flexible(
+                                  child: Text(
+                                    display,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Ps5Colors.text,
+                                      fontSize: 17,
+                                    ),
+                                  ),
+                                ),
+                                const _BlinkingCursor(),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        ..._buildGrid(),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  ..._buildGrid(),
-                ],
+                ),
               ),
             ),
           ),
@@ -212,10 +289,38 @@ class _Ps5OnScreenKeyboardState extends State<_Ps5OnScreenKeyboard> {
   }
 
   List<Widget> _buildGrid() {
+    if (_numbersOnly) {
+      return [
+        _keyRow([
+          _OskKey(label: '1', autofocus: true, onPressed: () => _insert('1')),
+          _OskKey(label: '2', onPressed: () => _insert('2')),
+          _OskKey(label: '3', onPressed: () => _insert('3')),
+        ]),
+        _keyRow([
+          _OskKey(label: '4', onPressed: () => _insert('4')),
+          _OskKey(label: '5', onPressed: () => _insert('5')),
+          _OskKey(label: '6', onPressed: () => _insert('6')),
+        ]),
+        _keyRow([
+          _OskKey(label: '7', onPressed: () => _insert('7')),
+          _OskKey(label: '8', onPressed: () => _insert('8')),
+          _OskKey(label: '9', onPressed: () => _insert('9')),
+        ]),
+        _keyRow([
+          _OskKey(label: '清空', fontSize: 15, onPressed: _clear),
+          _OskKey(label: '0', onPressed: () => _insert('0')),
+          _OskKey(icon: Icons.backspace_outlined, onPressed: _backspace),
+        ]),
+        _keyRow([
+          _OskKey(label: '取消', fontSize: 15, onPressed: _cancel),
+          _OskKey(label: '完成', fontSize: 15, accent: true, onPressed: _submit),
+        ]),
+      ];
+    }
     return [
       _keyRow([
         for (var i = 0; i < _lettersTop.length; i++)
-          _letterKey(_lettersTop[i], autofocus: i == 0 && !_numbersOnly),
+          _letterKey(_lettersTop[i], autofocus: i == 0),
       ]),
       _keyRow([for (final char in _lettersMiddle) _letterKey(char)]),
       _keyRow([
@@ -234,11 +339,7 @@ class _Ps5OnScreenKeyboardState extends State<_Ps5OnScreenKeyboard> {
       ]),
       _keyRow([
         for (var i = 0; i < _digits.length; i++)
-          _OskKey(
-            label: _digits[i],
-            autofocus: i == 0 && _numbersOnly,
-            onPressed: () => _insert(_digits[i]),
-          ),
+          _OskKey(label: _digits[i], onPressed: () => _insert(_digits[i])),
       ]),
       _keyRow([
         for (final char in _symbols)
@@ -246,17 +347,18 @@ class _Ps5OnScreenKeyboardState extends State<_Ps5OnScreenKeyboard> {
       ]),
       _keyRow([
         _OskKey(
-          flex: 18,
+          flex: 15,
           label: _uppercase ? 'ABC' : 'abc',
           fontSize: 15,
           onPressed: _toggleCase,
         ),
         _OskKey(
-          flex: 44,
+          flex: 35,
           label: '空格',
           fontSize: 15,
           onPressed: () => _insert(' '),
         ),
+        _OskKey(flex: 14, label: '清空', fontSize: 15, onPressed: _clear),
         _OskKey(flex: 18, label: '取消', fontSize: 15, onPressed: _cancel),
         _OskKey(
           flex: 18,

@@ -15,6 +15,11 @@ class MainFlutterWindow: NSWindow {
     if !fullScreenLocked { super.toggleFullScreen(sender) }
   }
 
+  override func cancelOperation(_ sender: Any?) {
+    if fullScreenLocked || styleMask.contains(.fullScreen) { return }
+    super.cancelOperation(sender)
+  }
+
   override func zoom(_ sender: Any?) {
     if !fullScreenLocked { super.zoom(sender) }
   }

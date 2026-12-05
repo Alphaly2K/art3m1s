@@ -103,6 +103,38 @@ void main() {
     await tester.pump();
     expect(find.byKey(const ValueKey('ps5-player-menu')), findsNothing);
   });
+
+  testWidgets('PS5 settings and about panels retain focus for Esc and toggle FPS', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1600, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(const MaterialApp(home: _MenuProbe()));
+    await tester.pump();
+
+    await tester.tap(find.byKey(const ValueKey('ps5-player-action-settings')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('ps5-side-menu')), findsNothing);
+    expect(find.text('显示帧率'), findsOneWidget);
+    await tester.tap(find.text('显示帧率'));
+    await tester.pump();
+    expect(find.text('已开启'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.text('显示帧率'), findsNothing);
+    expect(find.text('帧率已开'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('ps5-player-action-about')));
+    await tester.pump();
+    expect(find.text('在控制器和游戏画面之间保留直接、低干扰的操作方式。'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.text('在控制器和游戏画面之间保留直接、低干扰的操作方式。'), findsNothing);
+    expect(find.byKey(const ValueKey('ps5-player-menu')), findsOneWidget);
+  });
 }
 
 class _MenuProbe extends StatefulWidget {

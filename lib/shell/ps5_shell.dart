@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,6 +14,7 @@ import '../adaptive/ps5_sounds.dart';
 import '../controllers/library_actions.dart';
 import '../controllers/ps5_input.dart';
 import '../controllers/ps5_game_sessions.dart';
+import '../models/game_engine.dart';
 import '../models/game_entry.dart';
 import '../models/render_backend.dart';
 import '../models/render_output.dart';
@@ -23,7 +26,10 @@ import '../services/app_info.dart';
 import '../services/logger.dart';
 import '../widgets/debug_overlay_host.dart';
 import '../widgets/license_data.dart';
+import '../widgets/ps5_big_screen_intro.dart';
+import '../widgets/ps5_cover_art.dart';
 import '../widgets/ps5_osk.dart';
+import '../widgets/render_resolution_dialog.dart';
 import 'ps5_game_library.dart';
 
 /// 桌面平台的 PS5 风格大屏壳。
@@ -87,16 +93,16 @@ class Ps5ShellApp extends StatelessWidget {
   }
 }
 
-class _Ps5SessionHost extends StatefulWidget {
+class _Ps5SessionHost extends ConsumerStatefulWidget {
   const _Ps5SessionHost({this.onExitBigScreen});
 
   final Future<bool> Function()? onExitBigScreen;
 
   @override
-  State<_Ps5SessionHost> createState() => _Ps5SessionHostState();
+  ConsumerState<_Ps5SessionHost> createState() => _Ps5SessionHostState();
 }
 
-class _Ps5SessionHostState extends State<_Ps5SessionHost> {
+class _Ps5SessionHostState extends ConsumerState<_Ps5SessionHost> {
   final Ps5GameSessionRegistry _sessions = Ps5GameSessionRegistry();
   final _handoff = Ps5GameSessionHandoff();
   final _homeFocus = FocusScopeNode(debugLabel: 'PS5 home');
@@ -135,11 +141,21 @@ class _Ps5SessionHostState extends State<_Ps5SessionHost> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<List<GameEntry>>(libraryProvider, (previous, next) {
+      final prevActive = _sessions.activeSessionId;
+      if (_sessions.syncLibrary(next)) {
+        setState(() {});
+        if (prevActive != null && _sessions.activeSessionId == null) {
+          _restoreHomeFocus();
+        }
+      }
+    });
     final activeId = _sessions.activeSessionId;
     return Ps5GameSessionScope(
       activeSessionId: activeId,
       sessionIds: _sessions.sessionIds,
       activate: _activate,
+      closeSession: _endSession,
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -166,6 +182,7 @@ class _Ps5SessionHostState extends State<_Ps5SessionHost> {
                   child: PlayerScreen(
                     key: ValueKey('ps5-player-${session.entry.id}'),
                     gameId: session.entry.id,
+                    title: session.entry.displayNameOrName,
                     projectPath: session.entry.path,
                     source: session.entry.source,
                     engine: session.entry.engine,
@@ -214,73 +231,49 @@ class _Ps5HomeState extends ConsumerState<_Ps5Home>
   bool _searchOpen = false;
   bool _homeContentMode = false;
   bool _homeScreenshotPreviewOpen = false;
-  String _searchQuery = '';
+  ({String path, int token})? _jumpTarget;
+  ({String path, int token})? _libraryJumpTarget;
+  int _jumpToken = 0;
   late final AnimationController _intro;
   late final Animation<double> _introFade;
+  late final Animation<double> _introScale;
   late final Animation<Offset> _introSlide;
-  late final Animation<double> _startupFade;
-  late final Animation<double> _startupScale;
-  late final Animation<double> _startupMorph;
+  bool _introActive = true;
 
   @override
   void initState() {
     super.initState();
+    const orbitCurve = Interval(0.875, 1.0, curve: Cubic(0.22, 1.0, 0.36, 1.0));
     _intro = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1900),
-    )..forward();
-    _introFade = CurvedAnimation(
-      parent: _intro,
-      curve: const Interval(0.48, 0.92, curve: Curves.easeOutCubic),
+      duration: ps5BigScreenIntroDuration,
+    )..addStatusListener(_handleIntroStatus);
+    unawaited(
+      Ps5UiSounds.boot().whenComplete(() {
+        if (mounted) _intro.forward();
+      }),
     );
-    _introSlide = Tween<Offset>(begin: const Offset(0, 0.025), end: Offset.zero)
-        .animate(
-          CurvedAnimation(
-            parent: _intro,
-            curve: const Interval(0.48, 1, curve: Curves.easeOutBack),
-          ),
-        );
-    _startupFade = TweenSequence<double>([
-      TweenSequenceItem(
-        tween: Tween<double>(
-          begin: 0,
-          end: 1,
-        ).chain(CurveTween(curve: Curves.easeOutCubic)),
-        weight: 24,
-      ),
-      TweenSequenceItem(tween: ConstantTween<double>(1), weight: 42),
-      TweenSequenceItem(
-        tween: Tween<double>(
-          begin: 1,
-          end: 0,
-        ).chain(CurveTween(curve: Curves.easeInCubic)),
-        weight: 34,
-      ),
-    ]).animate(_intro);
-    _startupScale = TweenSequence<double>([
-      TweenSequenceItem(
-        tween: Tween<double>(
-          begin: 0.94,
-          end: 1,
-        ).chain(CurveTween(curve: Curves.easeOutBack)),
-        weight: 66,
-      ),
-      TweenSequenceItem(
-        tween: Tween<double>(
-          begin: 1,
-          end: 1.035,
-        ).chain(CurveTween(curve: Curves.easeInCubic)),
-        weight: 34,
-      ),
-    ]).animate(_intro);
-    _startupMorph = CurvedAnimation(
-      parent: _intro,
-      curve: const Interval(0, 0.46, curve: Curves.easeOutCubic),
-    );
+    _introFade = CurvedAnimation(parent: _intro, curve: orbitCurve);
+    _introScale = Tween<double>(
+      begin: 1.02,
+      end: 1.0,
+    ).animate(CurvedAnimation(parent: _intro, curve: orbitCurve));
+    _introSlide = Tween<Offset>(
+      begin: const Offset(0, 0.008),
+      end: Offset.zero,
+    ).animate(CurvedAnimation(parent: _intro, curve: orbitCurve));
+  }
+
+  void _handleIntroStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed && _introActive && mounted) {
+      setState(() => _introActive = false);
+    }
   }
 
   @override
   void dispose() {
+    Ps5UiSounds.stopBoot();
+    _intro.removeStatusListener(_handleIntroStatus);
     _intro.dispose();
     super.dispose();
   }
@@ -309,6 +302,7 @@ class _Ps5HomeState extends ConsumerState<_Ps5Home>
   }
 
   void _setTab(int value) {
+    if (_tab == value) return;
     setState(() {
       _tab = value;
       if (value != 0) {
@@ -322,6 +316,7 @@ class _Ps5HomeState extends ConsumerState<_Ps5Home>
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
+    if (_introActive) return KeyEventResult.handled;
     final action = ps5InputAction(event.logicalKey);
     if (_searchOpen && action == Ps5InputAction.back) {
       setState(() => _searchOpen = false);
@@ -338,18 +333,27 @@ class _Ps5HomeState extends ConsumerState<_Ps5Home>
       actions: {
         Ps5PreviousSectionIntent: CallbackAction<Ps5PreviousSectionIntent>(
           onInvoke: (_) {
+            if (_introActive || _searchOpen || _homeScreenshotPreviewOpen) {
+              return null;
+            }
             _setTab((_tab - 1) % 2);
             return null;
           },
         ),
         Ps5NextSectionIntent: CallbackAction<Ps5NextSectionIntent>(
           onInvoke: (_) {
+            if (_introActive || _searchOpen || _homeScreenshotPreviewOpen) {
+              return null;
+            }
             _setTab((_tab + 1) % 2);
             return null;
           },
         ),
         Ps5MenuIntent: CallbackAction<Ps5MenuIntent>(
           onInvoke: (_) {
+            if (_introActive || _searchOpen || _homeScreenshotPreviewOpen) {
+              return null;
+            }
             Ps5UiSounds.confirm();
             _openSettings();
             return null;
@@ -367,131 +371,148 @@ class _Ps5HomeState extends ConsumerState<_Ps5Home>
                 child: ColoredBox(color: Ps5Colors.background),
               ),
               ExcludeFocus(
-                excluding: _searchOpen,
-                child: FadeTransition(
-                  opacity: _introFade,
-                  child: SlideTransition(
-                    position: _introSlide,
-                    child: SafeArea(
-                      child: FocusTraversalGroup(
-                        policy: OrderedTraversalPolicy(),
-                        child: Stack(
-                          children: [
-                            Positioned.fill(
-                              child: FocusTraversalOrder(
-                                order: const NumericFocusOrder(1),
-                                child: AnimatedSwitcher(
-                                  duration: const Duration(milliseconds: 360),
-                                  switchInCurve: Curves.linear,
-                                  switchOutCurve: Curves.linear,
-                                  layoutBuilder:
-                                      (currentChild, previousChildren) => Stack(
-                                        fit: StackFit.expand,
-                                        children: [
-                                          for (final child in [
-                                            ...previousChildren,
-                                            ?currentChild,
-                                          ])
-                                            ExcludeFocus(
-                                              key: child.key,
-                                              excluding: child != currentChild,
-                                              child: IgnorePointer(
-                                                ignoring: child != currentChild,
-                                                child: child,
+                excluding: _searchOpen || _introActive,
+                child: IgnorePointer(
+                  ignoring: _introActive,
+                  child: FadeTransition(
+                    opacity: _introFade,
+                    child: ScaleTransition(
+                      scale: _introScale,
+                      child: SlideTransition(
+                        position: _introSlide,
+                        child: SafeArea(
+                          child: FocusTraversalGroup(
+                            policy: OrderedTraversalPolicy(),
+                            child: Stack(
+                              children: [
+                                Positioned.fill(
+                                  child: FocusTraversalOrder(
+                                    order: const NumericFocusOrder(1),
+                                    child: AnimatedSwitcher(
+                                      duration: const Duration(
+                                        milliseconds: 360,
+                                      ),
+                                      switchInCurve: Curves.linear,
+                                      switchOutCurve: Curves.linear,
+                                      layoutBuilder:
+                                          (currentChild, previousChildren) =>
+                                              Stack(
+                                                fit: StackFit.expand,
+                                                children: [
+                                                  for (final child in [
+                                                    ...previousChildren,
+                                                    ?currentChild,
+                                                  ])
+                                                    ExcludeFocus(
+                                                      key: child.key,
+                                                      excluding:
+                                                          child != currentChild,
+                                                      child: IgnorePointer(
+                                                        ignoring:
+                                                            child !=
+                                                            currentChild,
+                                                        child: child,
+                                                      ),
+                                                    ),
+                                                ],
                                               ),
-                                            ),
-                                        ],
-                                      ),
-                                  transitionBuilder: (child, animation) {
-                                    final fade = CurvedAnimation(
-                                      parent: animation,
-                                      curve: const Interval(
-                                        0,
-                                        0.78,
-                                        curve: Curves.easeOut,
-                                      ),
-                                      reverseCurve: Curves.easeInCubic,
-                                    );
-                                    final motion = CurvedAnimation(
-                                      parent: animation,
-                                      curve: Curves.easeOutBack,
-                                      reverseCurve: Curves.easeInCubic,
-                                    );
-                                    return FadeTransition(
-                                      opacity: fade,
-                                      child: SlideTransition(
-                                        position: Tween<Offset>(
-                                          begin: const Offset(0.018, 0.012),
-                                          end: Offset.zero,
-                                        ).animate(motion),
-                                        child: ScaleTransition(
-                                          scale: Tween<double>(
-                                            begin: 0.992,
-                                            end: 1,
-                                          ).animate(motion),
-                                          child: child,
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                  child: _tab == 0
-                                      ? ClipRect(
-                                          key: const ValueKey('games'),
-                                          child: _Ps5LibraryPage(
-                                            query: _searchQuery,
-                                            onContentModeChanged:
-                                                _setHomeContentMode,
-                                            onScreenshotPreviewChanged: (value) {
-                                              if (_homeScreenshotPreviewOpen ==
-                                                  value) {
-                                                return;
-                                              }
-                                              setState(
-                                                () =>
-                                                    _homeScreenshotPreviewOpen =
-                                                        value,
-                                              );
-                                            },
+                                      transitionBuilder: (child, animation) {
+                                        final fade = CurvedAnimation(
+                                          parent: animation,
+                                          curve: const Interval(
+                                            0,
+                                            0.78,
+                                            curve: Curves.easeOut,
                                           ),
-                                        )
-                                      : Ps5GameLibraryPage(
-                                          key: const ValueKey('game-library'),
-                                          onClose: () =>
-                                              setState(() => _tab = 0),
+                                          reverseCurve: Curves.easeInCubic,
+                                        );
+                                        final motion = CurvedAnimation(
+                                          parent: animation,
+                                          curve: Curves.easeOutBack,
+                                          reverseCurve: Curves.easeInCubic,
+                                        );
+                                        return FadeTransition(
+                                          opacity: fade,
+                                          child: SlideTransition(
+                                            position: Tween<Offset>(
+                                              begin: const Offset(0.018, 0.012),
+                                              end: Offset.zero,
+                                            ).animate(motion),
+                                            child: ScaleTransition(
+                                              scale: Tween<double>(
+                                                begin: 0.992,
+                                                end: 1,
+                                              ).animate(motion),
+                                              child: child,
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                      child: _tab == 0
+                                          ? ClipRect(
+                                              key: const ValueKey('games'),
+                                              child: _Ps5LibraryPage(
+                                                introActive: _introActive,
+                                                jumpTarget: _jumpTarget,
+                                                onContentModeChanged:
+                                                    _setHomeContentMode,
+                                                onScreenshotPreviewChanged: (value) {
+                                                  if (_homeScreenshotPreviewOpen ==
+                                                      value) {
+                                                    return;
+                                                  }
+                                                  setState(
+                                                    () =>
+                                                        _homeScreenshotPreviewOpen =
+                                                            value,
+                                                  );
+                                                },
+                                              ),
+                                            )
+                                          : Ps5GameLibraryPage(
+                                              key: const ValueKey(
+                                                'game-library',
+                                              ),
+                                              jumpTarget: _libraryJumpTarget,
+                                              onClose: () => _setTab(0),
+                                            ),
+                                    ),
+                                  ),
+                                ),
+                                Align(
+                                  alignment: Alignment.topCenter,
+                                  child: AnimatedOpacity(
+                                    key: const ValueKey(
+                                      'ps5-home-top-bar-chrome-opacity',
+                                    ),
+                                    opacity: _homeScreenshotPreviewOpen ? 0 : 1,
+                                    duration: const Duration(milliseconds: 180),
+                                    child: IgnorePointer(
+                                      ignoring: _homeScreenshotPreviewOpen,
+                                      child: ExcludeFocus(
+                                        excluding: _homeScreenshotPreviewOpen,
+                                        child: FocusTraversalOrder(
+                                          order: const NumericFocusOrder(0),
+                                          child: _Ps5TopBar(
+                                            tab: _tab,
+                                            hideNavigation: _homeContentMode,
+                                            onTab: _setTab,
+                                            onSearch: () => setState(
+                                              () => _searchOpen = true,
+                                            ),
+                                            onSettings: _openSettings,
+                                            onProfile: _openAbout,
+                                            onExitBigScreen:
+                                                widget.onExitBigScreen,
+                                          ),
                                         ),
-                                ),
-                              ),
-                            ),
-                            Align(
-                              alignment: Alignment.topCenter,
-                              child: AnimatedOpacity(
-                                key: const ValueKey(
-                                  'ps5-home-top-bar-chrome-opacity',
-                                ),
-                                opacity: _homeScreenshotPreviewOpen ? 0 : 1,
-                                duration: const Duration(milliseconds: 180),
-                                child: IgnorePointer(
-                                  ignoring: _homeScreenshotPreviewOpen,
-                                  child: ExcludeFocus(
-                                    excluding: _homeScreenshotPreviewOpen,
-                                    child: FocusTraversalOrder(
-                                      order: const NumericFocusOrder(0),
-                                      child: _Ps5TopBar(
-                                        tab: _tab,
-                                        hideNavigation: _homeContentMode,
-                                        onTab: _setTab,
-                                        onSearch: () =>
-                                            setState(() => _searchOpen = true),
-                                        onSettings: _openSettings,
-                                        onProfile: _openAbout,
-                                        onExitBigScreen: widget.onExitBigScreen,
                                       ),
                                     ),
                                   ),
                                 ),
-                              ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
@@ -499,19 +520,7 @@ class _Ps5HomeState extends ConsumerState<_Ps5Home>
                 ),
               ),
               Positioned.fill(
-                child: IgnorePointer(
-                  child: FadeTransition(
-                    opacity: _startupFade,
-                    child: ScaleTransition(
-                      scale: _startupScale,
-                      child: AnimatedBuilder(
-                        animation: _startupMorph,
-                        builder: (context, _) =>
-                            _Ps5StartupLogo(progress: _startupMorph.value),
-                      ),
-                    ),
-                  ),
-                ),
+                child: Ps5BigScreenIntroOverlay(animation: _intro),
               ),
               if (_searchOpen)
                 Positioned.fill(
@@ -521,10 +530,26 @@ class _Ps5HomeState extends ConsumerState<_Ps5Home>
                       games: games,
                       onDismiss: () => setState(() => _searchOpen = false),
                       onSelected: (entry) {
+                        final onHome = _recentHomeGames(
+                          games,
+                        ).any((item) => item.path == entry.path);
                         setState(() {
-                          _searchQuery = entry.displayNameOrName;
                           _searchOpen = false;
-                          _tab = 0;
+                          _homeContentMode = false;
+                          _homeScreenshotPreviewOpen = false;
+                          if (onHome) {
+                            _tab = 0;
+                            _jumpTarget = (
+                              path: entry.path,
+                              token: ++_jumpToken,
+                            );
+                          } else {
+                            _tab = 1;
+                            _libraryJumpTarget = (
+                              path: entry.path,
+                              token: ++_jumpToken,
+                            );
+                          }
                         });
                       },
                     ),
@@ -538,43 +563,10 @@ class _Ps5HomeState extends ConsumerState<_Ps5Home>
   }
 }
 
-class _Ps5StartupLogo extends StatelessWidget {
-  const _Ps5StartupLogo({required this.progress});
-
-  final double progress;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SizedBox.square(
-            dimension: 148,
-            child: CustomPaint(
-              painter: _Ps5StartupLogoPainter(progress: progress),
-            ),
-          ),
-          const SizedBox(height: 22),
-          Text(
-            'ART3M1S',
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.86),
-              fontSize: 18,
-              fontWeight: FontWeight.w400,
-              letterSpacing: 7.5,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _Ps5StartupLogoPainter extends CustomPainter {
-  const _Ps5StartupLogoPainter({this.progress = 1});
+  const _Ps5StartupLogoPainter();
 
-  final double progress;
+  static const double progress = 1;
 
   static double _phase(double start, double end, double value) {
     return ((value - start) / (end - start)).clamp(0, 1).toDouble();
@@ -666,9 +658,7 @@ class _Ps5StartupLogoPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_Ps5StartupLogoPainter oldDelegate) {
-    return oldDelegate.progress != progress;
-  }
+  bool shouldRepaint(_Ps5StartupLogoPainter oldDelegate) => false;
 }
 
 class _Ps5TopBar extends StatefulWidget {
@@ -702,8 +692,11 @@ class _Ps5TopBarState extends State<_Ps5TopBar> {
   void initState() {
     super.initState();
     _now = DateTime.now();
-    _clock = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (mounted) setState(() => _now = DateTime.now());
+    _clock = Timer.periodic(const Duration(seconds: 15), (_) {
+      final now = DateTime.now();
+      if (mounted && (now.minute != _now.minute || now.hour != _now.hour)) {
+        setState(() => _now = now);
+      }
     });
   }
 
@@ -809,31 +802,7 @@ class _Ps5TopBarState extends State<_Ps5TopBar> {
                 ),
                 if (!compact) ...[
                   const SizedBox(width: 18),
-                  Tooltip(
-                    message: '关于 Art3m1s',
-                    child: InkWell(
-                      onTap: () {
-                        Ps5UiSounds.confirm();
-                        widget.onProfile();
-                      },
-                      customBorder: const CircleBorder(),
-                      child: Container(
-                        width: 48,
-                        height: 48,
-                        padding: const EdgeInsets.all(2),
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Ps5Colors.line),
-                        ),
-                        child: ClipOval(
-                          child: Image.asset(
-                            AppInfo.logoAsset,
-                            fit: BoxFit.cover,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+                  _TopProfileAction(onPressed: widget.onProfile),
                   const SizedBox(width: 22),
                   Text(
                     '$hour:$minute $period',
@@ -918,12 +887,110 @@ class _Ps5TopTabState extends State<_Ps5TopTab> {
           child: Text(
             widget.label,
             style: TextStyle(
-              color: widget.selected
+              color: widget.selected || _focused
                   ? Ps5Colors.text
                   : Ps5Colors.textMuted.withValues(alpha: 0.72),
               fontSize: widget.compact ? 24 : 31,
               fontWeight: widget.selected ? FontWeight.w700 : FontWeight.w400,
               height: 1,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TopProfileAction extends StatefulWidget {
+  const _TopProfileAction({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  State<_TopProfileAction> createState() => _TopProfileActionState();
+}
+
+class _TopProfileActionState extends State<_TopProfileAction> {
+  final _focusSound = Ps5FocusSound();
+  bool _focused = false;
+  bool _hovered = false;
+  bool _pressed = false;
+
+  void _activate() {
+    Ps5UiSounds.confirm();
+    widget.onPressed();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final active = _focused || _hovered;
+    return Tooltip(
+      message: '关于 Art3m1s',
+      child: FocusableActionDetector(
+        onFocusChange: (value) {
+          _focusSound.onChange(value);
+          setState(() => _focused = value);
+        },
+        mouseCursor: SystemMouseCursors.click,
+        shortcuts: const {
+          SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.numpadEnter): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.gameButtonA): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.gameButton8): ActivateIntent(),
+        },
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              _activate();
+              return null;
+            },
+          ),
+        },
+        child: MouseRegion(
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() {
+            _hovered = false;
+            _pressed = false;
+          }),
+          child: GestureDetector(
+            onTap: _activate,
+            onTapDown: (_) => setState(() => _pressed = true),
+            onTapUp: (_) => setState(() => _pressed = false),
+            onTapCancel: () => setState(() => _pressed = false),
+            child: AnimatedScale(
+              scale: _pressed
+                  ? 0.92
+                  : active
+                  ? 1.08
+                  : 1,
+              duration: Duration(milliseconds: _pressed ? 70 : 180),
+              curve: _pressed ? Curves.easeOutCubic : Curves.easeOutBack,
+              child: Stack(
+                children: [
+                  Container(
+                    width: 48,
+                    height: 48,
+                    padding: const EdgeInsets.all(2),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: active ? Ps5Colors.text : Ps5Colors.line,
+                      ),
+                    ),
+                    child: ClipOval(
+                      child: Image.asset(AppInfo.logoAsset, fit: BoxFit.cover),
+                    ),
+                  ),
+                  Positioned.fill(
+                    child: Ps5AnimatedFocusBorder(
+                      active: active,
+                      borderRadius: 24,
+                      strokeWidth: 1.6,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -957,14 +1024,30 @@ class _TopIconAction extends StatelessWidget {
   }
 }
 
+const int _ps5HomeGameLimit = 8;
+
+List<GameEntry> _recentHomeGames(List<GameEntry> library) {
+  final sorted = List<GameEntry>.from(library)
+    ..sort((a, b) {
+      final aPlayed = a.lastPlayedAt ?? a.addedAt;
+      final bPlayed = b.lastPlayedAt ?? b.addedAt;
+      final played = bPlayed.compareTo(aPlayed);
+      return played != 0 ? played : b.addedAt.compareTo(a.addedAt);
+    });
+  if (sorted.length <= _ps5HomeGameLimit) return sorted;
+  return sorted.sublist(0, _ps5HomeGameLimit);
+}
+
 class _Ps5LibraryPage extends ConsumerStatefulWidget {
   const _Ps5LibraryPage({
-    required this.query,
+    this.introActive = false,
+    this.jumpTarget,
     required this.onContentModeChanged,
     required this.onScreenshotPreviewChanged,
   });
 
-  final String query;
+  final bool introActive;
+  final ({String path, int token})? jumpTarget;
   final ValueChanged<bool> onContentModeChanged;
   final ValueChanged<bool> onScreenshotPreviewChanged;
 
@@ -981,7 +1064,12 @@ class _Ps5LibraryPageState extends ConsumerState<_Ps5LibraryPage> {
   final FocusNode _screenshotFocusNode = FocusNode(
     debugLabel: 'PS5 home screenshot',
   );
+  final FocusNode _playFocusNode = FocusNode(
+    debugLabel: 'PS5 home play action',
+  );
   int _selectedIndex = 0;
+  String? _selectedPath;
+  bool _addingSelected = false;
   bool _heroControlsFocused = false;
   bool _screenshotFocused = false;
   bool _contentMode = false;
@@ -990,15 +1078,43 @@ class _Ps5LibraryPageState extends ConsumerState<_Ps5LibraryPage> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _carouselFocusNode.requestFocus();
-    });
+    if (widget.jumpTarget != null) {
+      _selectedPath = widget.jumpTarget!.path;
+    }
+    if (!widget.introActive) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !widget.introActive) _carouselFocusNode.requestFocus();
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(_Ps5LibraryPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.introActive && !widget.introActive) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !widget.introActive) _carouselFocusNode.requestFocus();
+      });
+    }
+    if (widget.jumpTarget != oldWidget.jumpTarget &&
+        widget.jumpTarget != null) {
+      _addingSelected = false;
+      _selectedPath = widget.jumpTarget!.path;
+      if (_contentMode || _screenshotPreviewOpen) {
+        _returnToCarousel();
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _carouselFocusNode.requestFocus();
+        });
+      }
+    }
   }
 
   @override
   void dispose() {
     _carouselFocusNode.dispose();
     _screenshotFocusNode.dispose();
+    _playFocusNode.dispose();
     super.dispose();
   }
 
@@ -1039,7 +1155,11 @@ class _Ps5LibraryPageState extends ConsumerState<_Ps5LibraryPage> {
   }
 
   void _returnToCarousel() {
+    final previewWasOpen = _screenshotPreviewOpen;
     _screenshotPreviewOpen = false;
+    if (previewWasOpen) {
+      widget.onScreenshotPreviewChanged(false);
+    }
     _setContentMode(false);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _carouselFocusNode.requestFocus();
@@ -1066,19 +1186,39 @@ class _Ps5LibraryPageState extends ConsumerState<_Ps5LibraryPage> {
     return path != null && path.isNotEmpty && File(path).existsSync();
   }
 
-  KeyEventResult _handlePageKey(KeyEvent event, GameEntry selected) {
+  KeyEventResult _handlePageKey(
+    KeyEvent event,
+    GameEntry? selected,
+    bool addSelected,
+  ) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
+    final action = ps5InputAction(event.logicalKey);
     if (_screenshotPreviewOpen &&
         (event.logicalKey == LogicalKeyboardKey.escape ||
-            ps5InputAction(event.logicalKey) == Ps5InputAction.back)) {
+            action == Ps5InputAction.back)) {
+      Ps5UiSounds.back();
       _closeScreenshotPreview();
       return KeyEventResult.handled;
     }
-    if (_heroControlsFocused &&
-        ps5InputAction(event.logicalKey) == Ps5InputAction.up) {
-      if (_hasScreenshot(selected)) {
+    if (_contentMode && action == Ps5InputAction.back) {
+      Ps5UiSounds.back();
+      _returnToCarousel();
+      return KeyEventResult.handled;
+    }
+    if (_screenshotFocused) {
+      if (action == Ps5InputAction.up) {
+        _returnToCarousel();
+        return KeyEventResult.handled;
+      }
+      if (action == Ps5InputAction.down) {
+        _playFocusNode.requestFocus();
+        return KeyEventResult.handled;
+      }
+    }
+    if (_heroControlsFocused && action == Ps5InputAction.up) {
+      if (!addSelected && selected != null && _hasScreenshot(selected)) {
         _screenshotFocusNode.requestFocus();
       } else {
         _returnToCarousel();
@@ -1092,7 +1232,7 @@ class _Ps5LibraryPageState extends ConsumerState<_Ps5LibraryPage> {
         return KeyEventResult.handled;
       }
       if (_heroControlsFocused) {
-        if (_hasScreenshot(selected)) {
+        if (!addSelected && selected != null && _hasScreenshot(selected)) {
           _screenshotFocusNode.requestFocus();
         } else {
           _returnToCarousel();
@@ -1103,21 +1243,31 @@ class _Ps5LibraryPageState extends ConsumerState<_Ps5LibraryPage> {
     return KeyEventResult.ignored;
   }
 
+  void _selectSlot(int index, List<GameEntry> games) {
+    _selectedIndex = index.clamp(0, games.length);
+    _addingSelected = _selectedIndex == games.length;
+    _selectedPath = _addingSelected ? null : games[_selectedIndex].path;
+    if (_addingSelected && _screenshotPreviewOpen) {
+      _screenshotPreviewOpen = false;
+      widget.onScreenshotPreviewChanged(false);
+    }
+  }
+
   /// 指针悬停/键盘焦点进入某张卡片时，只朝该卡方向步进一格；卡片滑动后
   /// 指针下的下一张卡会继续触发，从而形成逐卡步进而非跳变。
-  void _stepSelectionToward(int index) {
+  void _stepSelectionToward(int index, List<GameEntry> games) {
     if (index == _selectedIndex) return;
     Ps5UiSounds.tick();
     setState(() {
-      _selectedIndex += index > _selectedIndex ? 1 : -1;
+      _selectSlot(_selectedIndex + (index > _selectedIndex ? 1 : -1), games);
     });
   }
 
-  void _moveCarouselSelection(int delta, int itemCount) {
-    final next = (_selectedIndex + delta).clamp(0, itemCount);
+  void _moveCarouselSelection(int delta, List<GameEntry> games) {
+    final next = (_selectedIndex + delta).clamp(0, games.length);
     if (next == _selectedIndex) return;
     Ps5UiSounds.tick();
-    setState(() => _selectedIndex = next);
+    setState(() => _selectSlot(next, games));
   }
 
   KeyEventResult _handleCarouselKey(
@@ -1132,10 +1282,10 @@ class _Ps5LibraryPageState extends ConsumerState<_Ps5LibraryPage> {
     final action = ps5InputAction(event.logicalKey);
     switch (action) {
       case Ps5InputAction.left:
-        _moveCarouselSelection(-1, games.length);
+        _moveCarouselSelection(-1, games);
         return KeyEventResult.handled;
       case Ps5InputAction.right:
-        _moveCarouselSelection(1, games.length);
+        _moveCarouselSelection(1, games);
         return KeyEventResult.handled;
       case Ps5InputAction.accept:
         if (_selectedIndex == games.length) {
@@ -1152,31 +1302,26 @@ class _Ps5LibraryPageState extends ConsumerState<_Ps5LibraryPage> {
   @override
   Widget build(BuildContext context) {
     final library = ref.watch(libraryProvider);
-    final sorted = List<GameEntry>.from(library)
-      ..sort((a, b) => b.addedAt.compareTo(a.addedAt));
-    if (sorted.isEmpty) {
+    final games = _recentHomeGames(library);
+    if (games.isEmpty) {
       return _EmptyLibrary(
         onAdd: () => LibraryActions(context, ref).pickDirectory(),
       );
     }
-    final query = widget.query.trim().toLowerCase();
-    final games = query.isEmpty
-        ? sorted
-        : sorted
-              .where(
-                (entry) =>
-                    entry.displayNameOrName.toLowerCase().contains(query) ||
-                    entry.name.toLowerCase().contains(query),
-              )
-              .toList();
-    if (games.isEmpty) {
-      return const _NoSearchResults();
-    }
-    if (_selectedIndex > games.length) {
+    if (_addingSelected) {
       _selectedIndex = games.length;
+    } else if (_selectedPath != null) {
+      final matched = games.indexWhere((entry) => entry.path == _selectedPath);
+      if (matched >= 0) {
+        _selectedIndex = matched;
+      } else {
+        _selectSlot(_selectedIndex, games);
+      }
+    } else {
+      _selectSlot(_selectedIndex, games);
     }
     final addSelected = _selectedIndex == games.length;
-    final selected = games[addSelected ? games.length - 1 : _selectedIndex];
+    final GameEntry? selected = addSelected ? null : games[_selectedIndex];
     final actions = LibraryActions(context, ref);
     final tileSize = MediaQuery.sizeOf(context).height < 680 ? 156.0 : 184.0;
     final selectedTileSize = tileSize * _selectedTileScale;
@@ -1185,7 +1330,7 @@ class _Ps5LibraryPageState extends ConsumerState<_Ps5LibraryPage> {
 
     return Focus(
       canRequestFocus: false,
-      onKeyEvent: (_, event) => _handlePageKey(event, selected),
+      onKeyEvent: (_, event) => _handlePageKey(event, selected, addSelected),
       child: FocusTraversalGroup(
         policy: OrderedTraversalPolicy(),
         child: Stack(
@@ -1209,10 +1354,12 @@ class _Ps5LibraryPageState extends ConsumerState<_Ps5LibraryPage> {
                     child: ScaleTransition(scale: scale, child: child),
                   );
                 },
-                child: KeyedSubtree(
-                  key: ValueKey('ps5-hero-${selected.path}'),
-                  child: _HeroBackdrop(entry: selected),
-                ),
+                child: selected == null
+                    ? const _AddGameHeroBackdrop(key: ValueKey('ps5-hero-add'))
+                    : KeyedSubtree(
+                        key: ValueKey('ps5-hero-${selected.path}'),
+                        child: _HeroBackdrop(entry: selected),
+                      ),
               ),
             ),
             Positioned.fill(
@@ -1247,7 +1394,7 @@ class _Ps5LibraryPageState extends ConsumerState<_Ps5LibraryPage> {
                 ),
               ),
             ),
-            if (_hasScreenshot(selected))
+            if (selected != null && _hasScreenshot(selected))
               Positioned(
                 left: 56,
                 right: 56,
@@ -1284,7 +1431,8 @@ class _Ps5LibraryPageState extends ConsumerState<_Ps5LibraryPage> {
                   ),
                 ),
               ),
-            _CollapsedGameIdentity(entry: selected, collapsed: _contentMode),
+            if (selected != null)
+              _CollapsedGameIdentity(entry: selected, collapsed: _contentMode),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1341,12 +1489,17 @@ class _Ps5LibraryPageState extends ConsumerState<_Ps5LibraryPage> {
                                           ? _AddGameTile(
                                               selected: index == _selectedIndex,
                                               onFocus: () =>
-                                                  _stepSelectionToward(index),
+                                                  _stepSelectionToward(
+                                                    index,
+                                                    games,
+                                                  ),
                                               onTap: () {
                                                 if (_selectedIndex != index) {
                                                   setState(
-                                                    () =>
-                                                        _selectedIndex = index,
+                                                    () => _selectSlot(
+                                                      index,
+                                                      games,
+                                                    ),
                                                   );
                                                 } else {
                                                   actions.pickDirectory();
@@ -1360,12 +1513,17 @@ class _Ps5LibraryPageState extends ConsumerState<_Ps5LibraryPage> {
                                               entry: games[index],
                                               selected: index == _selectedIndex,
                                               onFocus: () =>
-                                                  _stepSelectionToward(index),
+                                                  _stepSelectionToward(
+                                                    index,
+                                                    games,
+                                                  ),
                                               onTap: () {
                                                 if (_selectedIndex != index) {
                                                   setState(
-                                                    () =>
-                                                        _selectedIndex = index,
+                                                    () => _selectSlot(
+                                                      index,
+                                                      games,
+                                                    ),
                                                   );
                                                 } else {
                                                   actions.launch(games[index]);
@@ -1386,7 +1544,7 @@ class _Ps5LibraryPageState extends ConsumerState<_Ps5LibraryPage> {
                                     child: Align(
                                       alignment: Alignment.bottomLeft,
                                       child: _CarouselTitle(
-                                        text: addSelected
+                                        text: selected == null
                                             ? '添加游戏'
                                             : selected.displayNameOrName,
                                       ),
@@ -1410,8 +1568,10 @@ class _Ps5LibraryPageState extends ConsumerState<_Ps5LibraryPage> {
                       constraints: const BoxConstraints(maxWidth: 680),
                       child: _HeroCopySwitcher(
                         entry: selected,
+                        addMode: addSelected,
                         actions: actions,
                         contentMode: _contentMode,
+                        playFocusNode: _playFocusNode,
                         onFocusChanged: _setHeroControlsFocused,
                       ),
                     ),
@@ -1419,7 +1579,9 @@ class _Ps5LibraryPageState extends ConsumerState<_Ps5LibraryPage> {
                 ),
               ],
             ),
-            if (_screenshotPreviewOpen)
+            if (_screenshotPreviewOpen &&
+                selected != null &&
+                _hasScreenshot(selected))
               _Ps5ScreenshotPreview(
                 path: selected.screenshotPath!,
                 onClose: _closeScreenshotPreview,
@@ -1473,10 +1635,21 @@ class _CarouselTitleState extends State<_CarouselTitle>
   @override
   void didUpdateWidget(_CarouselTitle oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.text == _shown || _swapping) return;
+    if (widget.text == _shown) {
+      if (_swapping) {
+        _swapping = false;
+        _controller.forward();
+      }
+      return;
+    }
+    if (_swapping) return;
     _swapping = true;
     _controller.reverse().then((_) {
-      if (!mounted) return;
+      if (!mounted ||
+          !_swapping ||
+          _controller.status != AnimationStatus.dismissed) {
+        return;
+      }
       setState(() => _shown = widget.text);
       _swapping = false;
       _controller.forward(from: 0);
@@ -1523,14 +1696,23 @@ Future<void> _showGameActionsMenu(
   LibraryActions actions, {
   Rect? anchor,
 }) async {
+  final sessionScope = Ps5GameSessionScope.maybeOf(context);
+  final resident = sessionScope?.contains(selected.id) == true;
   final result = await showPs5ListMenu<int>(
     context,
     anchor: anchor,
     sections: [
       Ps5MenuSection(
         items: [
-          const Ps5MenuItem(id: 'play', label: '开始游戏', value: 0),
+          Ps5MenuItem(id: 'play', label: resident ? '继续游玩' : '开始游戏', value: 0),
           const Ps5MenuItem(id: 'edit', label: '编辑项目', value: 1),
+          if (resident)
+            const Ps5MenuItem(
+              id: 'close',
+              label: '关闭游戏',
+              value: 3,
+              destructive: true,
+            ),
           const Ps5MenuItem(
             id: 'delete',
             label: '从库中移除',
@@ -1547,6 +1729,8 @@ Future<void> _showGameActionsMenu(
       actions.launch(selected);
     case 'edit':
       actions.editGame(selected);
+    case 'close':
+      sessionScope?.closeSession?.call(selected.id);
     case 'delete':
       actions.confirmDelete(selected);
   }
@@ -1558,14 +1742,18 @@ Future<void> _showGameActionsMenu(
 class _HeroCopySwitcher extends StatefulWidget {
   const _HeroCopySwitcher({
     required this.entry,
+    required this.addMode,
     required this.actions,
     required this.contentMode,
+    required this.playFocusNode,
     required this.onFocusChanged,
   });
 
-  final GameEntry entry;
+  final GameEntry? entry;
+  final bool addMode;
   final LibraryActions actions;
   final bool contentMode;
+  final FocusNode playFocusNode;
   final ValueChanged<bool> onFocusChanged;
 
   @override
@@ -1578,13 +1766,11 @@ class _HeroCopySwitcherState extends State<_HeroCopySwitcher>
   late final Animation<double> _fade;
   late final Animation<Offset> _slide;
   final GlobalKey _gameMenuButtonKey = GlobalKey();
-  final FocusNode _playFocusNode = FocusNode(
-    debugLabel: 'PS5 home play action',
-  );
   final FocusNode _menuFocusNode = FocusNode(
     debugLabel: 'PS5 home more action',
   );
-  late GameEntry _shown = widget.entry;
+  late GameEntry? _shown = widget.entry;
+  late bool _shownAddMode = widget.addMode;
   bool _swapping = false;
   bool _controlsFocused = false;
 
@@ -1611,11 +1797,28 @@ class _HeroCopySwitcherState extends State<_HeroCopySwitcher>
   @override
   void didUpdateWidget(_HeroCopySwitcher oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.entry.path == _shown.path || _swapping) return;
+    if (widget.addMode == _shownAddMode && widget.entry?.path == _shown?.path) {
+      if (!identical(widget.entry, _shown)) {
+        _shown = widget.entry;
+      }
+      if (_swapping) {
+        _swapping = false;
+        _controller.forward();
+      }
+      return;
+    }
+    if (_swapping) return;
     _swapping = true;
     _controller.reverse().then((_) {
-      if (!mounted) return;
-      setState(() => _shown = widget.entry);
+      if (!mounted ||
+          !_swapping ||
+          _controller.status != AnimationStatus.dismissed) {
+        return;
+      }
+      setState(() {
+        _shown = widget.entry;
+        _shownAddMode = widget.addMode;
+      });
       _swapping = false;
       _controller.forward(from: 0);
     });
@@ -1624,7 +1827,6 @@ class _HeroCopySwitcherState extends State<_HeroCopySwitcher>
   @override
   void dispose() {
     _controller.dispose();
-    _playFocusNode.dispose();
     _menuFocusNode.dispose();
     super.dispose();
   }
@@ -1635,10 +1837,12 @@ class _HeroCopySwitcherState extends State<_HeroCopySwitcher>
     }
     switch (ps5InputAction(event.logicalKey)) {
       case Ps5InputAction.left:
-        if (_menuFocusNode.hasFocus) _playFocusNode.requestFocus();
+        if (_menuFocusNode.hasFocus) widget.playFocusNode.requestFocus();
         return KeyEventResult.handled;
       case Ps5InputAction.right:
-        if (_playFocusNode.hasFocus) _menuFocusNode.requestFocus();
+        if (!_shownAddMode && _shown != null && widget.playFocusNode.hasFocus) {
+          _menuFocusNode.requestFocus();
+        }
         // 到按钮排最右侧后停住，不能借空间导航跳到上方截图。
         return KeyEventResult.handled;
       default:
@@ -1654,10 +1858,17 @@ class _HeroCopySwitcherState extends State<_HeroCopySwitcher>
 
   @override
   Widget build(BuildContext context) {
-    final meta = <String>[
-      _shown.engine.label,
-      if (_shown.translationEnabled) '翻译',
-    ].join(' · ');
+    final shownEntry = _shown;
+    final addMode = _shownAddMode || shownEntry == null;
+    final resident =
+        !addMode &&
+        Ps5GameSessionScope.maybeOf(context)?.contains(shownEntry.id) == true;
+    final meta = addMode
+        ? ''
+        : <String>[
+            shownEntry.engine.label,
+            if (shownEntry.translationEnabled) '翻译',
+          ].join(' · ');
     return Focus(
       canRequestFocus: false,
       onKeyEvent: _handleActionDirection,
@@ -1670,84 +1881,167 @@ class _HeroCopySwitcherState extends State<_HeroCopySwitcher>
         opacity: _fade,
         child: SlideTransition(
           position: _slide,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ClipRect(
-                child: AnimatedSize(
-                  alignment: Alignment.bottomLeft,
-                  duration: const Duration(milliseconds: 420),
-                  curve: Curves.easeOutCubic,
-                  child: widget.contentMode
-                      ? const SizedBox(width: 680)
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _shown.displayNameOrName,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Ps5Colors.text,
-                                fontSize: 48,
-                                height: 0.98,
-                                fontWeight: FontWeight.w700,
-                                shadows: [
-                                  Shadow(
-                                    color: Color(0xAA000000),
-                                    blurRadius: 18,
-                                    offset: Offset(0, 3),
+          child: addMode
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '导入本地游戏项目',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Ps5Colors.text,
+                        fontSize: 44,
+                        height: 1.04,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      '选择一个包含游戏工程的文件夹，Art3m1s 会原地识别并导入。',
+                      style: TextStyle(
+                        color: Ps5Colors.textMuted,
+                        fontSize: 14,
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    Wrap(
+                      spacing: 30,
+                      runSpacing: 12,
+                      children: [
+                        const _AddGameMetaEntry(label: '导入方式', value: '原地识别目录'),
+                        _AddGameMetaEntry(
+                          label: '支持引擎',
+                          value: '${GameEngineKind.values.length} 种视觉小说引擎',
+                        ),
+                        const _AddGameMetaEntry(
+                          label: '封面与元数据',
+                          value: '支持自动或手动配置',
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+                    _HeroActionButton(
+                      focusNode: widget.playFocusNode,
+                      label: '选择游戏文件夹',
+                      icon: Icons.folder_open_rounded,
+                      onPressed: widget.actions.pickDirectory,
+                      wide: true,
+                    ),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ClipRect(
+                      child: AnimatedSize(
+                        alignment: Alignment.bottomLeft,
+                        duration: const Duration(milliseconds: 420),
+                        curve: Curves.easeOutCubic,
+                        child: widget.contentMode
+                            ? const SizedBox(width: 680)
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    shownEntry.displayNameOrName,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Ps5Colors.text,
+                                      fontSize: 48,
+                                      height: 0.98,
+                                      fontWeight: FontWeight.w700,
+                                      shadows: [
+                                        Shadow(
+                                          color: Color(0xAA000000),
+                                          blurRadius: 18,
+                                          offset: Offset(0, 3),
+                                        ),
+                                      ],
+                                    ),
                                   ),
+                                  const SizedBox(height: 14),
+                                  Text(
+                                    meta,
+                                    style: const TextStyle(
+                                      color: Ps5Colors.textMuted,
+                                      fontSize: 14,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 18),
+                                  Ps5GamePlayInfo(
+                                    addedAt: shownEntry.addedAt,
+                                    lastPlayedAt: shownEntry.lastPlayedAt,
+                                    engineLabel: shownEntry.engine.label,
+                                  ),
+                                  const SizedBox(height: 22),
                                 ],
                               ),
-                            ),
-                            const SizedBox(height: 14),
-                            Text(
-                              meta,
-                              style: const TextStyle(
-                                color: Ps5Colors.textMuted,
-                                fontSize: 14,
-                              ),
-                            ),
-                            const SizedBox(height: 18),
-                            Ps5GamePlayInfo(
-                              addedAt: _shown.addedAt,
-                              lastPlayedAt: _shown.lastPlayedAt,
-                              engineLabel: _shown.engine.label,
-                            ),
-                            const SizedBox(height: 22),
-                          ],
-                        ),
-                ),
-              ),
-              Row(
-                children: [
-                  _HeroActionButton(
-                    focusNode: _playFocusNode,
-                    label: 'Play',
-                    icon: Icons.play_arrow_rounded,
-                    onPressed: () => widget.actions.launch(_shown),
-                    wide: true,
-                  ),
-                  const SizedBox(width: 12),
-                  _HeroActionButton(
-                    key: _gameMenuButtonKey,
-                    focusNode: _menuFocusNode,
-                    icon: Icons.more_horiz_rounded,
-                    tooltip: '项目操作',
-                    onPressed: () => _showGameActionsMenu(
-                      context,
-                      _shown,
-                      widget.actions,
-                      anchor: _gameMenuAnchor(),
+                      ),
                     ),
-                  ),
-                ],
-              ),
-            ],
-          ),
+                    Row(
+                      children: [
+                        _HeroActionButton(
+                          focusNode: widget.playFocusNode,
+                          label: resident ? '继续游玩' : '开始游戏',
+                          icon: Icons.play_arrow_rounded,
+                          onPressed: () => widget.actions.launch(shownEntry),
+                          wide: true,
+                        ),
+                        const SizedBox(width: 12),
+                        _HeroActionButton(
+                          key: _gameMenuButtonKey,
+                          focusNode: _menuFocusNode,
+                          icon: Icons.more_horiz_rounded,
+                          tooltip: '项目操作',
+                          onPressed: () => _showGameActionsMenu(
+                            context,
+                            shownEntry,
+                            widget.actions,
+                            anchor: _gameMenuAnchor(),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
         ),
       ),
+    );
+  }
+}
+
+class _AddGameMetaEntry extends StatelessWidget {
+  const _AddGameMetaEntry({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            color: Ps5Colors.menuMuted,
+            fontSize: 11,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          value,
+          style: const TextStyle(
+            color: Ps5Colors.text,
+            fontSize: 14,
+            fontWeight: FontWeight.w400,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1762,6 +2056,7 @@ class _CollapsedGameIdentity extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const duration = Duration(milliseconds: 460);
+    final compact = MediaQuery.sizeOf(context).width < 980;
     return Positioned.fill(
       child: IgnorePointer(
         child: Stack(
@@ -1788,9 +2083,10 @@ class _CollapsedGameIdentity extends StatelessWidget {
                       ),
                     ],
                   ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(5),
-                    child: _CoverArt(entry: entry),
+                  child: Ps5CoverArt(
+                    entry: entry,
+                    showTitle: false,
+                    showEngineBadge: false,
                   ),
                 ),
               ),
@@ -1800,7 +2096,7 @@ class _CollapsedGameIdentity extends StatelessWidget {
               duration: duration,
               curve: Curves.easeOutCubic,
               left: collapsed ? 154 : 265,
-              right: 54,
+              right: collapsed ? (compact ? 220 : 490) : 54,
               top: collapsed ? 43 : 273,
               child: AnimatedOpacity(
                 opacity: collapsed ? 1 : 0,
@@ -2067,6 +2363,8 @@ class _HeroBackdrop extends StatelessWidget {
             alignment: Alignment.center,
             colorBlendMode: BlendMode.srcOver,
             color: const Color(0x24000000),
+            errorBuilder: (context, error, stackTrace) =>
+                Ps5CoverBackdropFallback(title: entry.displayNameOrName),
           ),
           const DecoratedBox(
             decoration: BoxDecoration(
@@ -2080,38 +2378,149 @@ class _HeroBackdrop extends StatelessWidget {
         ],
       );
     }
-    return _CoverBackdropFallback(title: entry.displayNameOrName);
+    return Ps5CoverBackdropFallback(title: entry.displayNameOrName);
   }
 }
 
-class _CoverBackdropFallback extends StatelessWidget {
-  const _CoverBackdropFallback({required this.title});
-
-  final String title;
+class _AddGameHeroBackdrop extends StatelessWidget {
+  const _AddGameHeroBackdrop({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final initial = title.trim().isEmpty ? 'A' : title.trim()[0].toUpperCase();
-    return DecoratedBox(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topRight,
-          end: Alignment.bottomLeft,
-          colors: [Color(0xFF10253A), Color(0xFF05080D)],
-        ),
-      ),
-      child: Center(
-        child: Text(
-          initial,
-          style: TextStyle(
-            color: Ps5Colors.accent.withValues(alpha: 0.13),
-            fontSize: 420,
-            fontWeight: FontWeight.w900,
-          ),
-        ),
-      ),
+    return const CustomPaint(
+      painter: _AddGameBackdropPainter(),
+      child: SizedBox.expand(),
     );
   }
+}
+
+class _AddGameBackdropPainter extends CustomPainter {
+  const _AddGameBackdropPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    canvas.drawRect(rect, Paint()..color = const Color(0xFF050910));
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = ui.Gradient.linear(
+          Offset(size.width, 0),
+          Offset(0, size.height),
+          const [Color(0xFF0E2036), Color(0xFF05080D)],
+        ),
+    );
+
+    final focal = Offset(size.width * 0.70, size.height * 0.48);
+    final extent = math.max(size.width, size.height);
+    canvas.drawCircle(
+      focal,
+      extent * 0.56,
+      Paint()
+        ..shader = ui.Gradient.radial(
+          focal,
+          extent * 0.56,
+          [
+            Ps5Colors.accent.withValues(alpha: 0.15),
+            Ps5Colors.blue.withValues(alpha: 0.07),
+            Colors.transparent,
+          ],
+          const [0.0, 0.42, 1.0],
+        ),
+    );
+
+    // 两道柔和的无边框光浪，给纯暗背景增加主视觉纵深。
+    final waveOne = Path()
+      ..moveTo(size.width * 0.28, size.height)
+      ..cubicTo(
+        size.width * 0.44,
+        size.height * 0.62,
+        size.width * 0.64,
+        size.height * 0.36,
+        size.width,
+        size.height * 0.16,
+      )
+      ..lineTo(size.width, size.height * 0.56)
+      ..cubicTo(
+        size.width * 0.72,
+        size.height * 0.66,
+        size.width * 0.54,
+        size.height * 0.84,
+        size.width * 0.44,
+        size.height,
+      )
+      ..close();
+    canvas.drawPath(
+      waveOne,
+      Paint()
+        ..shader = ui.Gradient.linear(
+          Offset(size.width * 0.34, size.height),
+          Offset(size.width, size.height * 0.2),
+          [Colors.transparent, Ps5Colors.accent.withValues(alpha: 0.075)],
+        ),
+    );
+
+    final waveTwo = Path()
+      ..moveTo(size.width * 0.44, 0)
+      ..cubicTo(
+        size.width * 0.60,
+        size.height * 0.30,
+        size.width * 0.80,
+        size.height * 0.44,
+        size.width,
+        size.height * 0.54,
+      )
+      ..lineTo(size.width, size.height * 0.22)
+      ..cubicTo(
+        size.width * 0.82,
+        size.height * 0.18,
+        size.width * 0.68,
+        size.height * 0.08,
+        size.width * 0.58,
+        0,
+      )
+      ..close();
+    canvas.drawPath(
+      waveTwo,
+      Paint()
+        ..shader = ui.Gradient.linear(
+          Offset(size.width * 0.48, 0),
+          Offset(size.width, size.height * 0.48),
+          [Colors.transparent, Ps5Colors.blue.withValues(alpha: 0.085)],
+        ),
+    );
+
+    final unit = size.shortestSide;
+    final markRadius = (unit * 0.14).clamp(44.0, 96.0);
+    canvas.drawCircle(
+      focal,
+      markRadius * 1.45,
+      Paint()
+        ..shader = ui.Gradient.radial(focal, markRadius * 1.45, [
+          Ps5Colors.accent.withValues(alpha: 0.18),
+          Colors.transparent,
+        ]),
+    );
+
+    final plusHalf = markRadius * 0.38;
+    final plusPaint = Paint()
+      ..strokeWidth = 3.0
+      ..strokeCap = StrokeCap.round
+      ..color = Ps5Colors.accent.withValues(alpha: 0.72);
+    canvas.drawLine(
+      focal - Offset(plusHalf, 0),
+      focal + Offset(plusHalf, 0),
+      plusPaint,
+    );
+    canvas.drawLine(
+      focal - Offset(0, plusHalf),
+      focal + Offset(0, plusHalf),
+      plusPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_AddGameBackdropPainter oldDelegate) => false;
 }
 
 class _HeroActionButton extends StatefulWidget {
@@ -2297,31 +2706,6 @@ class _EmptyLibrary extends StatelessWidget {
   }
 }
 
-class _NoSearchResults extends StatelessWidget {
-  const _NoSearchResults();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.search_off_rounded, color: Ps5Colors.textMuted, size: 48),
-          SizedBox(height: 14),
-          Text(
-            '没有匹配的游戏',
-            style: TextStyle(
-              color: Ps5Colors.text,
-              fontSize: 22,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _Ps5SearchOverlay extends StatefulWidget {
   const _Ps5SearchOverlay({
     required this.games,
@@ -2358,12 +2742,15 @@ class _Ps5SearchOverlayState extends State<_Ps5SearchOverlay> {
               entry.displayNameOrName.toLowerCase().contains(_query) ||
               entry.name.toLowerCase().contains(_query),
         )
-        .take(8)
         .toList();
     void dismiss() {
       Ps5UiSounds.back();
       widget.onDismiss();
     }
+
+    final size = MediaQuery.sizeOf(context);
+    final maxWidth = math.min(760.0, math.max(0.0, size.width - 48));
+    final maxHeight = math.min(560.0, math.max(0.0, size.height - 100));
 
     return Focus(
       autofocus: true,
@@ -2386,11 +2773,11 @@ class _Ps5SearchOverlayState extends State<_Ps5SearchOverlay> {
           Align(
             alignment: Alignment.topCenter,
             child: Padding(
-              padding: const EdgeInsets.only(top: 76),
+              padding: const EdgeInsets.fromLTRB(24, 76, 24, 24),
               child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  maxWidth: 760,
-                  maxHeight: 560,
+                constraints: BoxConstraints(
+                  maxWidth: maxWidth,
+                  maxHeight: maxHeight,
                 ),
                 child: Container(
                   padding: const EdgeInsets.all(20),
@@ -2491,9 +2878,9 @@ class _Ps5SearchFieldState extends State<_Ps5SearchField> {
     Ps5UiSounds.confirm();
     final result = await showPs5OnScreenKeyboard(
       context,
-      title: 'Search games',
+      title: '搜索游戏',
       initialValue: widget.controller.text,
-      hintText: 'Search games',
+      hintText: '搜索游戏',
     );
     if (!mounted || result == null) return;
     widget.controller.text = result;
@@ -2539,7 +2926,7 @@ class _Ps5SearchFieldState extends State<_Ps5SearchField> {
               style: const TextStyle(color: Ps5Colors.text, fontSize: 20),
               cursorColor: Ps5Colors.accent,
               decoration: InputDecoration(
-                hintText: 'Search games',
+                hintText: '搜索游戏',
                 hintStyle: const TextStyle(color: Ps5Colors.textMuted),
                 prefixIcon: const Icon(
                   Icons.search_rounded,
@@ -2664,9 +3051,11 @@ class _Ps5SearchResultRowState extends State<_Ps5SearchResultRow> {
                       children: [
                         SizedBox.square(
                           dimension: 48,
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(3),
-                            child: _CoverArt(entry: widget.entry),
+                          child: Ps5CoverArt(
+                            entry: widget.entry,
+                            borderRadius: 3,
+                            showTitle: false,
+                            showEngineBadge: false,
                           ),
                         ),
                         const SizedBox(width: 13),
@@ -2739,15 +3128,18 @@ class _AddGameTile extends StatelessWidget {
           },
           child: Ps5FocusFrame(
             selected: active,
-            child: Material(
-              color: Ps5Colors.backgroundRaised.withValues(alpha: 0.66),
-              child: Center(
-                child: Icon(
-                  Icons.add_rounded,
-                  size: 42,
-                  color: active ? Ps5Colors.accent : Ps5Colors.textMuted,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                CustomPaint(painter: _AddGameTilePainter(selected: active)),
+                Center(
+                  child: Icon(
+                    Icons.add_rounded,
+                    size: 40,
+                    color: active ? Ps5Colors.accent : Ps5Colors.textMuted,
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
         ),
@@ -2793,7 +3185,11 @@ class _GameTile extends StatelessWidget {
           },
           child: Ps5FocusFrame(
             selected: active,
-            child: _CoverArt(entry: entry),
+            child: Ps5CoverArt(
+              entry: entry,
+              showTitle: true,
+              showEngineBadge: true,
+            ),
           ),
         ),
       ),
@@ -2801,76 +3197,38 @@ class _GameTile extends StatelessWidget {
   }
 }
 
-class _CoverArt extends StatelessWidget {
-  const _CoverArt({required this.entry});
+class _AddGameTilePainter extends CustomPainter {
+  const _AddGameTilePainter({required this.selected});
 
-  final GameEntry entry;
-
-  @override
-  Widget build(BuildContext context) {
-    final coverPath = entry.coverPath;
-    if (coverPath != null && File(coverPath).existsSync()) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(5),
-        child: Image.file(
-          File(coverPath),
-          width: double.infinity,
-          height: double.infinity,
-          fit: BoxFit.cover,
-          errorBuilder: (context, error, stackTrace) =>
-              _CoverFallback(title: entry.displayNameOrName),
-        ),
-      );
-    }
-    return _CoverFallback(title: entry.displayNameOrName);
-  }
-}
-
-class _CoverFallback extends StatelessWidget {
-  const _CoverFallback({required this.title});
-
-  final String title;
+  final bool selected;
 
   @override
-  Widget build(BuildContext context) {
-    final initial = title.trim().isEmpty ? 'A' : title.trim()[0].toUpperCase();
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(5),
-      child: DecoratedBox(
-        decoration: const BoxDecoration(color: Color(0xFF0C1723)),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Center(
-              child: Text(
-                initial,
-                style: TextStyle(
-                  color: Ps5Colors.accent.withValues(alpha: 0.22),
-                  fontSize: 70,
-                  fontWeight: FontWeight.w900,
-                ),
-              ),
-            ),
-            Positioned(
-              left: 12,
-              right: 12,
-              bottom: 12,
-              child: Text(
-                title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: Ps5Colors.text.withValues(alpha: 0.78),
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader =
+            ui.Gradient.linear(Offset.zero, Offset(size.width, size.height), [
+              selected ? const Color(0xFF132942) : const Color(0xFF0D1826),
+              const Color(0xFF060B12),
+            ]),
+    );
+    final center = size.center(Offset.zero);
+    canvas.drawCircle(
+      center,
+      size.shortestSide * 0.56,
+      Paint()
+        ..shader = ui.Gradient.radial(center, size.shortestSide * 0.56, [
+          Ps5Colors.accent.withValues(alpha: selected ? 0.22 : 0.08),
+          Colors.transparent,
+        ]),
     );
   }
+
+  @override
+  bool shouldRepaint(_AddGameTilePainter oldDelegate) =>
+      oldDelegate.selected != selected;
 }
 
 Route<T> _ps5SettingsRoute<T>(Widget page) {
@@ -3154,6 +3512,7 @@ class _Ps5SettingsPage extends ConsumerWidget {
                         label: '图形后端',
                         caption: backendName(selectedBackend.value),
                         trailing: selectedBackend.label,
+                        autofocus: true,
                         onPressed: () async {
                           final value = await showPs5OptionPicker<int>(
                             context,
@@ -3175,7 +3534,10 @@ class _Ps5SettingsPage extends ConsumerWidget {
                         Ps5SettingRow(
                           label: 'Anime4K',
                           caption: '重建画面细节，可与 MetalFX 同时使用',
-                          trailing: settings.anime4k ? '开启' : '关闭',
+                          control: Ps5Switch(
+                            value: settings.anime4k,
+                            onChanged: notifier.setAnime4k,
+                          ),
                           onPressed: () =>
                               notifier.setAnime4k(!settings.anime4k),
                         ),
@@ -3222,14 +3584,11 @@ class _Ps5SettingsPage extends ConsumerWidget {
                           trailing:
                               '${settings.customRenderWidth} × ${settings.customRenderHeight}',
                           onPressed: () async {
-                            final size =
-                                await showDialog<({int width, int height})>(
-                                  context: context,
-                                  builder: (_) => _ResolutionDialog(
-                                    width: settings.customRenderWidth,
-                                    height: settings.customRenderHeight,
-                                  ),
-                                );
+                            final size = await showPs5RenderResolutionDialog(
+                              context,
+                              width: settings.customRenderWidth,
+                              height: settings.customRenderHeight,
+                            );
                             if (size != null) {
                               notifier.setCustomRenderSize(
                                 size.width,
@@ -3248,6 +3607,7 @@ class _Ps5SettingsPage extends ConsumerWidget {
                         label: '文本翻译',
                         caption: '离线补丁与在线翻译服务',
                         trailing: settings.translation.mode.label,
+                        autofocus: true,
                         onPressed: () {
                           Navigator.of(context).push(
                             _ps5SettingsRoute<void>(
@@ -3274,6 +3634,7 @@ class _Ps5SettingsPage extends ConsumerWidget {
                       Ps5SettingRow(
                         label: '调试模式',
                         caption: '记录详细日志',
+                        autofocus: true,
                         control: Ps5Switch(
                           value: settings.debugMode,
                           onChanged: notifier.setDebugMode,
@@ -3354,122 +3715,6 @@ class _Ps5SettingsPage extends ConsumerWidget {
   }
 }
 
-class _ResolutionDialog extends StatefulWidget {
-  const _ResolutionDialog({required this.width, required this.height});
-
-  final int width;
-  final int height;
-
-  @override
-  State<_ResolutionDialog> createState() => _ResolutionDialogState();
-}
-
-class _ResolutionDialogState extends State<_ResolutionDialog> {
-  late final TextEditingController _width = TextEditingController(
-    text: '${widget.width}',
-  );
-  late final TextEditingController _height = TextEditingController(
-    text: '${widget.height}',
-  );
-  String? _error;
-
-  @override
-  void dispose() {
-    _width.dispose();
-    _height.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final width = int.tryParse(_width.text);
-    final height = int.tryParse(_height.text);
-    if (width == null ||
-        height == null ||
-        width < 1 ||
-        height < 1 ||
-        width > 16384 ||
-        height > 16384) {
-      setState(() => _error = '分辨率必须在 1 到 16384 之间');
-      return;
-    }
-    Navigator.of(context).pop((width: width, height: height));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 520),
-        child: Ps5Panel(
-          opaque: true,
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                '自定义输出分辨率',
-                style: TextStyle(
-                  color: Ps5Colors.text,
-                  fontSize: 21,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 20),
-              Row(
-                children: [
-                  Expanded(
-                    child: Ps5Field(
-                      controller: _width,
-                      label: '宽度',
-                      hintText: '2560',
-                      autofocus: true,
-                      keyboardType: TextInputType.number,
-                    ),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Ps5Field(
-                      controller: _height,
-                      label: '高度',
-                      hintText: '1440',
-                      keyboardType: TextInputType.number,
-                    ),
-                  ),
-                ],
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 11),
-                Text(
-                  _error!,
-                  style: const TextStyle(color: Ps5Colors.danger, fontSize: 12),
-                ),
-              ],
-              const SizedBox(height: 24),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  Ps5Button(
-                    sound: Ps5UiSound.back,
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('取消'),
-                  ),
-                  const SizedBox(width: 10),
-                  Ps5Button(
-                    primary: true,
-                    onPressed: _submit,
-                    child: const Text('应用'),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _Ps5AboutPage extends StatelessWidget {
   const _Ps5AboutPage();
 
@@ -3517,7 +3762,7 @@ class _Ps5AboutPage extends StatelessWidget {
                           ),
                           const SizedBox(height: 10),
                           const Text(
-                            '桌面大屏界面 · 本地资料库 · Artemis / FVP / Kirikiri 多引擎运行',
+                            '桌面大屏界面 · 本地资料库 · 多引擎运行',
                             style: TextStyle(
                               color: Ps5Colors.textMuted,
                               fontSize: 12,
@@ -3533,7 +3778,11 @@ class _Ps5AboutPage extends StatelessWidget {
                 const Ps5Section(
                   title: '仓库',
                   children: [
-                    _RepoRow(label: 'Flutter App', url: _appRepository),
+                    _RepoRow(
+                      label: 'Flutter App',
+                      url: _appRepository,
+                      autofocus: true,
+                    ),
                     _RepoRow(label: 'Rust Core', url: _coreRepository),
                   ],
                 ),
@@ -3573,10 +3822,15 @@ class _Ps5AboutPage extends StatelessWidget {
 }
 
 class _RepoRow extends StatelessWidget {
-  const _RepoRow({required this.label, required this.url});
+  const _RepoRow({
+    required this.label,
+    required this.url,
+    this.autofocus = false,
+  });
 
   final String label;
   final String url;
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
@@ -3584,6 +3838,7 @@ class _RepoRow extends StatelessWidget {
       label: label,
       caption: url,
       trailing: '复制',
+      autofocus: autofocus,
       onPressed: () async {
         await Clipboard.setData(ClipboardData(text: url));
         if (context.mounted) notify(context, '已复制');

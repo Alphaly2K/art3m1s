@@ -361,8 +361,13 @@ class _Ps5ButtonState extends State<Ps5Button> {
                   decoration: BoxDecoration(
                     color: active
                         ? Ps5Colors.menuHighlight
+                        : (enabled && widget.primary)
+                        ? const Color(0x28FFFFFF)
                         : Colors.transparent,
                     borderRadius: BorderRadius.circular(2),
+                    border: (enabled && widget.primary && !active)
+                        ? Border.all(color: Ps5Colors.line)
+                        : null,
                   ),
                 ),
               ),
@@ -683,6 +688,7 @@ class Ps5Field extends StatefulWidget {
     required this.hintText,
     this.obscureText = false,
     this.keyboardType,
+    this.maxLength,
     this.onChanged,
     this.autofocus = false,
   });
@@ -692,6 +698,7 @@ class Ps5Field extends StatefulWidget {
   final String hintText;
   final bool obscureText;
   final TextInputType? keyboardType;
+  final int? maxLength;
   final ValueChanged<String>? onChanged;
   final bool autofocus;
 
@@ -704,6 +711,7 @@ class _Ps5FieldState extends State<Ps5Field> {
     ..addListener(_handleFocusChange);
 
   bool _keyboardOpen = false;
+  bool _hovered = false;
 
   void _handleFocusChange() {
     if (!mounted) return;
@@ -723,6 +731,7 @@ class _Ps5FieldState extends State<Ps5Field> {
         hintText: widget.hintText,
         obscureText: widget.obscureText,
         keyboardType: widget.keyboardType,
+        maxLength: widget.maxLength,
       );
       if (!mounted || result == null) return;
       widget.controller.value = TextEditingValue(
@@ -746,6 +755,7 @@ class _Ps5FieldState extends State<Ps5Field> {
   @override
   Widget build(BuildContext context) {
     final focused = _focusNode.hasFocus;
+    final active = focused || _hovered;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -775,50 +785,57 @@ class _Ps5FieldState extends State<Ps5Field> {
                 },
               ),
             },
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: _openKeyboard,
-              child: Stack(
-                children: [
-                  TextField(
-                    controller: widget.controller,
-                    focusNode: _focusNode,
-                    autofocus: widget.autofocus,
-                    readOnly: true,
-                    obscureText: widget.obscureText,
-                    keyboardType: widget.keyboardType,
-                    enableSuggestions: !widget.obscureText,
-                    autocorrect: false,
-                    onChanged: widget.onChanged,
-                    onTap: _openKeyboard,
-                    style: const TextStyle(color: Ps5Colors.text, fontSize: 15),
-                    cursorColor: Ps5Colors.accent,
-                    decoration: InputDecoration(
-                      hintText: widget.hintText,
-                      hintStyle: TextStyle(
-                        color: Ps5Colors.textMuted.withValues(alpha: 0.6),
+            child: MouseRegion(
+              onEnter: (_) => setState(() => _hovered = true),
+              onExit: (_) => setState(() => _hovered = false),
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: _openKeyboard,
+                child: Stack(
+                  children: [
+                    TextField(
+                      controller: widget.controller,
+                      focusNode: _focusNode,
+                      autofocus: widget.autofocus,
+                      readOnly: true,
+                      obscureText: widget.obscureText,
+                      keyboardType: widget.keyboardType,
+                      enableSuggestions: !widget.obscureText,
+                      autocorrect: false,
+                      onChanged: widget.onChanged,
+                      onTap: _openKeyboard,
+                      style: const TextStyle(
+                        color: Ps5Colors.text,
+                        fontSize: 15,
                       ),
-                      filled: true,
-                      fillColor: focused
-                          ? const Color(0xB51B222D)
-                          : const Color(0x99101620),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 13,
+                      cursorColor: Ps5Colors.accent,
+                      decoration: InputDecoration(
+                        hintText: widget.hintText,
+                        hintStyle: TextStyle(
+                          color: Ps5Colors.textMuted.withValues(alpha: 0.6),
+                        ),
+                        filled: true,
+                        fillColor: active
+                            ? const Color(0xB51B222D)
+                            : const Color(0x99101620),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 13,
+                        ),
+                        border: _fieldBorder,
+                        enabledBorder: _fieldBorder,
+                        focusedBorder: _fieldBorder,
                       ),
-                      border: _fieldBorder,
-                      enabledBorder: _fieldBorder,
-                      focusedBorder: _fieldBorder,
                     ),
-                  ),
-                  Positioned.fill(
-                    child: Ps5AnimatedFocusBorder(
-                      active: focused,
-                      borderRadius: 1,
-                      strokeWidth: 1.7,
+                    Positioned.fill(
+                      child: Ps5AnimatedFocusBorder(
+                        active: active,
+                        borderRadius: 1,
+                        strokeWidth: 1.7,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -886,6 +903,7 @@ class Ps5SettingRow extends StatelessWidget {
     this.trailing,
     this.onPressed,
     this.compact = false,
+    this.autofocus = false,
     this.sound = Ps5UiSound.confirm,
   });
 
@@ -897,11 +915,12 @@ class Ps5SettingRow extends StatelessWidget {
 
   /// 对话框等窄版面使用的紧凑字号。
   final bool compact;
+  final bool autofocus;
   final Ps5UiSound sound;
 
   @override
   Widget build(BuildContext context) {
-    if (onPressed != null || trailing != null) {
+    if (onPressed != null) {
       return _Ps5SettingMenuRow(
         label: label,
         caption: caption,
@@ -909,9 +928,12 @@ class Ps5SettingRow extends StatelessWidget {
         control: control,
         onPressed: onPressed,
         compact: compact,
+        autofocus: autofocus,
         sound: sound,
       );
     }
+    final disabledSwitch =
+        control is Ps5Switch && (control as Ps5Switch).onChanged == null;
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: 20,
@@ -926,7 +948,9 @@ class Ps5SettingRow extends StatelessWidget {
                 Text(
                   label,
                   style: TextStyle(
-                    color: Ps5Colors.text,
+                    color: disabledSwitch
+                        ? Ps5Colors.menuMuted
+                        : Ps5Colors.text,
                     fontSize: compact ? 16 : 21,
                     fontWeight: FontWeight.w400,
                   ),
@@ -946,8 +970,21 @@ class Ps5SettingRow extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: 24),
-          ?control,
+          if (trailing != null) ...[
+            const SizedBox(width: 16),
+            Text(
+              trailing!,
+              style: TextStyle(
+                color: Ps5Colors.menuMuted,
+                fontSize: compact ? 14 : 18,
+                fontWeight: FontWeight.w400,
+              ),
+            ),
+          ],
+          if (control != null) ...[
+            const SizedBox(width: 24),
+            control!,
+          ],
         ],
       ),
     );
@@ -962,6 +999,7 @@ class _Ps5SettingMenuRow extends StatefulWidget {
     this.control,
     this.onPressed,
     this.compact = false,
+    this.autofocus = false,
     this.sound = Ps5UiSound.confirm,
   });
 
@@ -971,6 +1009,7 @@ class _Ps5SettingMenuRow extends StatefulWidget {
   final Widget? control;
   final VoidCallback? onPressed;
   final bool compact;
+  final bool autofocus;
   final Ps5UiSound sound;
 
   @override
@@ -978,6 +1017,7 @@ class _Ps5SettingMenuRow extends StatefulWidget {
 }
 
 class _Ps5SettingMenuRowState extends State<_Ps5SettingMenuRow> {
+  final _focusSound = Ps5FocusSound();
   bool _focused = false;
   bool _hovered = false;
 
@@ -987,8 +1027,9 @@ class _Ps5SettingMenuRowState extends State<_Ps5SettingMenuRow> {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
       child: FocusableActionDetector(
+        autofocus: widget.autofocus,
         onFocusChange: (value) {
-          if (value) Ps5UiSounds.tick();
+          _focusSound.onChange(value, defaultFocus: widget.autofocus);
           setState(() => _focused = value);
         },
         mouseCursor: widget.onPressed == null
@@ -1079,7 +1120,9 @@ class _Ps5SettingMenuRowState extends State<_Ps5SettingMenuRow> {
                       ],
                       if (widget.control != null) ...[
                         const SizedBox(width: 16),
-                        ExcludeFocus(child: widget.control!),
+                        widget.control is Ps5Switch
+                            ? ExcludeFocus(child: widget.control!)
+                            : widget.control!,
                       ],
                     ],
                   ),
@@ -1114,55 +1157,70 @@ Future<bool> showPs5Confirm(
     barrierColor: const Color(0xAA000000),
     transitionDuration: const Duration(milliseconds: 170),
     pageBuilder: (ctx, animation, secondaryAnimation) {
-      return Material(
-        type: MaterialType.transparency,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480),
-            child: Ps5Panel(
-              opaque: true,
-              padding: const EdgeInsets.fromLTRB(26, 24, 26, 22),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      color: Ps5Colors.text,
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    message,
-                    style: const TextStyle(
-                      color: Ps5Colors.textMuted,
-                      fontSize: 14,
-                      height: 1.5,
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
+      return Focus(
+        canRequestFocus: false,
+        onKeyEvent: (node, event) {
+          if (event is KeyDownEvent &&
+              ps5InputAction(event.logicalKey) == Ps5InputAction.back) {
+            Ps5UiSounds.back();
+            Navigator.of(ctx).pop(false);
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: Material(
+          type: MaterialType.transparency,
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480),
+                child: Ps5Panel(
+                  opaque: true,
+                  padding: const EdgeInsets.fromLTRB(26, 24, 26, 22),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Ps5Button(
-                        sound: Ps5UiSound.back,
-                        onPressed: () => Navigator.of(ctx).pop(false),
-                        child: const Text('取消'),
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          color: Ps5Colors.text,
+                          fontSize: 22,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
-                      const SizedBox(width: 10),
-                      Ps5Button(
-                        autofocus: true,
-                        primary: !destructive,
-                        destructive: destructive,
-                        onPressed: () => Navigator.of(ctx).pop(true),
-                        child: Text(confirmLabel),
+                      const SizedBox(height: 12),
+                      Text(
+                        message,
+                        style: const TextStyle(
+                          color: Ps5Colors.textMuted,
+                          fontSize: 14,
+                          height: 1.5,
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          Ps5Button(
+                            sound: Ps5UiSound.back,
+                            onPressed: () => Navigator.of(ctx).pop(false),
+                            child: const Text('取消'),
+                          ),
+                          const SizedBox(width: 10),
+                          Ps5Button(
+                            autofocus: true,
+                            primary: !destructive,
+                            destructive: destructive,
+                            onPressed: () => Navigator.of(ctx).pop(true),
+                            child: Text(confirmLabel),
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                ],
+                ),
               ),
             ),
           ),
@@ -1192,6 +1250,12 @@ Future<T?> showPs5OptionPicker<T>(
   required List<({T value, String label, String? caption})> options,
   required T selected,
 }) {
+  final selectedIndex = options.indexWhere(
+    (option) => option.value == selected,
+  );
+  final initialFocusIndex = options.isEmpty
+      ? -1
+      : (selectedIndex < 0 ? 0 : selectedIndex);
   return showGeneralDialog<T>(
     context: context,
     barrierDismissible: true,
@@ -1199,47 +1263,73 @@ Future<T?> showPs5OptionPicker<T>(
     barrierColor: const Color(0x99000000),
     transitionDuration: const Duration(milliseconds: 170),
     pageBuilder: (ctx, animation, secondaryAnimation) {
-      return Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 440, maxHeight: 680),
-          child: Ps5MenuPanel(
-            width: 420,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(22, 18, 22, 10),
-                  child: Text(
-                    title,
-                    style: const TextStyle(
-                      color: Ps5Colors.text,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w400,
-                    ),
-                  ),
-                ),
-                Flexible(
-                  child: SingleChildScrollView(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(0, 4, 0, 10),
-                      child: Column(
-                        children: [
-                          for (final option in options)
-                            Ps5MenuChoiceRow(
-                              label: option.label,
-                              caption: option.caption,
-                              selected: option.value == selected,
-                              checked: option.value == selected,
-                              autofocus: option.value == selected,
-                              onTap: () => Navigator.of(ctx).pop(option.value),
-                            ),
-                        ],
+      final size = MediaQuery.sizeOf(ctx);
+      final maxWidth = math.min(440.0, math.max(0.0, size.width - 48));
+      final maxHeight = math.min(680.0, math.max(0.0, size.height - 48));
+      return Focus(
+        canRequestFocus: false,
+        onKeyEvent: (node, event) {
+          if ((event is KeyDownEvent || event is KeyRepeatEvent) &&
+              ps5InputAction(event.logicalKey) == Ps5InputAction.back) {
+            Ps5UiSounds.back();
+            Navigator.of(ctx).pop();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: maxWidth,
+                maxHeight: maxHeight,
+              ),
+              child: Ps5MenuPanel(
+                width: maxWidth,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(22, 18, 22, 10),
+                      child: Text(
+                        title,
+                        style: const TextStyle(
+                          color: Ps5Colors.text,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w400,
+                        ),
                       ),
                     ),
-                  ),
+                    Flexible(
+                      child: Scrollbar(
+                        thumbVisibility: true,
+                        child: SingleChildScrollView(
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(0, 4, 0, 10),
+                            child: Column(
+                              children: [
+                                for (var i = 0; i < options.length; i++)
+                                  Ps5MenuChoiceRow(
+                                    label: options[i].label,
+                                    caption: options[i].caption,
+                                    selected: false,
+                                    checked: options[i].value == selected,
+                                    autofocus: i == initialFocusIndex,
+                                    onTap: () => Navigator.of(
+                                      ctx,
+                                    ).pop(options[i].value),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),
@@ -1277,13 +1367,15 @@ Future<T?> showPs5SideMenu<T>(
     barrierColor: const Color(0x73000000),
     transitionDuration: const Duration(milliseconds: 320),
     pageBuilder: (ctx, animation, secondaryAnimation) {
+      final panelWidth = math.min(
+        width,
+        math.max(0.0, MediaQuery.sizeOf(ctx).width - 48),
+      );
       return Focus(
         autofocus: true,
         onKeyEvent: (node, event) {
           if (event is KeyDownEvent &&
-              (event.logicalKey == LogicalKeyboardKey.escape ||
-                  event.logicalKey == LogicalKeyboardKey.gameButtonB ||
-                  event.logicalKey == LogicalKeyboardKey.gameButton9)) {
+              ps5InputAction(event.logicalKey) == Ps5InputAction.back) {
             Ps5UiSounds.back();
             Navigator.of(ctx).pop();
             return KeyEventResult.handled;
@@ -1297,7 +1389,7 @@ Future<T?> showPs5SideMenu<T>(
               color: Colors.transparent,
               child: Ps5MenuPanel(
                 key: const ValueKey('ps5-side-menu'),
-                width: width,
+                width: panelWidth,
                 borderRadius: 0,
                 child: SizedBox(
                   height: double.infinity,
@@ -1739,10 +1831,11 @@ class Ps5MenuChoiceRow extends StatefulWidget {
 class _Ps5MenuChoiceRowState extends State<Ps5MenuChoiceRow> {
   final _focusSound = Ps5FocusSound();
   bool _focused = false;
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
-    final active = widget.selected || _focused;
+    final active = widget.selected || _focused || _hovered;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       child: FocusableActionDetector(
@@ -1769,7 +1862,16 @@ class _Ps5MenuChoiceRowState extends State<Ps5MenuChoiceRow> {
           ),
         },
         child: MouseRegion(
-          onEnter: (_) => widget.onHover?.call(),
+          onEnter: (_) {
+            if (widget.onHover != null) {
+              widget.onHover!();
+            } else {
+              setState(() => _hovered = true);
+            }
+          },
+          onExit: widget.onHover == null
+              ? (_) => setState(() => _hovered = false)
+              : null,
           child: GestureDetector(
             onTap: () {
               Ps5UiSounds.play(widget.sound);
@@ -1821,7 +1923,8 @@ class _Ps5MenuChoiceRowState extends State<Ps5MenuChoiceRow> {
                                 fontWeight: FontWeight.w400,
                               ),
                             ),
-                            if (widget.caption != null) ...[
+                            if (widget.caption != null &&
+                                widget.caption!.isNotEmpty) ...[
                               const SizedBox(height: 2),
                               Text(
                                 widget.caption!,

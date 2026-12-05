@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -217,17 +219,18 @@ class _Ps5FilePickerDialogState extends State<Ps5FilePickerDialog> {
       await _open(entry.path);
       return;
     }
+    if (widget.options.mode == Ps5FilePickerMode.directory) return;
     setState(() => _selectedPath = entry.path);
     _accept(path: entry.path);
   }
 
   void _accept({String? path, bool feedback = true}) {
-    final selected =
-        path ??
-        _selectedPath ??
-        (widget.options.mode == Ps5FilePickerMode.directory
-            ? _currentPath
-            : null);
+    var selected = path ?? _selectedPath;
+    if (widget.options.mode == Ps5FilePickerMode.directory) {
+      if (selected == null || !FileSystemEntity.isDirectorySync(selected)) {
+        selected = _currentPath;
+      }
+    }
     if (selected == null) return;
     if (widget.options.mode == Ps5FilePickerMode.file &&
         FileSystemEntity.isDirectorySync(selected)) {
@@ -261,7 +264,17 @@ class _Ps5FilePickerDialogState extends State<Ps5FilePickerDialog> {
       return KeyEventResult.handled;
     }
     if (action == Ps5InputAction.accept) {
-      if (_selectedPath != null ||
+      final selected = _selectedPath;
+      if (widget.options.mode == Ps5FilePickerMode.file && selected != null) {
+        final entry = _entries
+            .where((item) => item.path == selected)
+            .firstOrNull;
+        if (entry != null && entry.isDirectory) {
+          unawaited(_activate(entry));
+          return KeyEventResult.handled;
+        }
+      }
+      if (selected != null ||
           widget.options.mode == Ps5FilePickerMode.directory) {
         _accept();
       }
@@ -302,24 +315,43 @@ class _Ps5FilePickerDialogState extends State<Ps5FilePickerDialog> {
   }
 
   void _moveSelection(int delta) {
-    if (_entries.isEmpty) return;
+    final selectableIndices = <int>[
+      for (var i = 0; i < _entries.length; i++)
+        if (widget.options.mode == Ps5FilePickerMode.file ||
+            _entries[i].isDirectory)
+          i,
+    ];
+    if (selectableIndices.isEmpty) return;
     Ps5UiSounds.tick();
-    final current = _entries.indexWhere((entry) => entry.path == _selectedPath);
-    final next = current < 0
-        ? (delta > 0 ? 0 : _entries.length - 1)
-        : (current + delta).clamp(0, _entries.length - 1);
+    final currentPos = selectableIndices.indexWhere(
+      (index) => _entries[index].path == _selectedPath,
+    );
+    final nextPos = currentPos < 0
+        ? (delta > 0 ? 0 : selectableIndices.length - 1)
+        : (currentPos + delta).clamp(0, selectableIndices.length - 1);
+    final next = selectableIndices[nextPos];
     setState(() => _selectedPath = _entries[next].path);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scrollController.hasClients) return;
-      final target = (next * 59.0).clamp(
-        0.0,
-        _scrollController.position.maxScrollExtent,
-      );
-      _scrollController.animateTo(
-        target,
-        duration: const Duration(milliseconds: 120),
-        curve: Curves.easeOutCubic,
-      );
+      final position = _scrollController.position;
+      const rowExtent = 59.0;
+      final itemTop = 8.0 + next * rowExtent;
+      final itemBottom = itemTop + 54.0;
+      final viewTop = position.pixels;
+      final viewBottom = viewTop + position.viewportDimension;
+      double? target;
+      if (itemTop < viewTop) {
+        target = itemTop - 8.0;
+      } else if (itemBottom > viewBottom) {
+        target = itemBottom - position.viewportDimension + 14.0;
+      }
+      if (target != null) {
+        _scrollController.animateTo(
+          target.clamp(0.0, position.maxScrollExtent),
+          duration: const Duration(milliseconds: 120),
+          curve: Curves.easeOutCubic,
+        );
+      }
     });
   }
 
@@ -328,15 +360,22 @@ class _Ps5FilePickerDialogState extends State<Ps5FilePickerDialog> {
     return _selectedPath != null && FileSystemEntity.isFileSync(_selectedPath!);
   }
 
-  String get _acceptLabel =>
-      widget.options.confirmLabel ??
-      (widget.options.mode == Ps5FilePickerMode.directory ? '选择当前文件夹' : '选择文件');
+  String get _acceptLabel {
+    if (widget.options.confirmLabel != null) return widget.options.confirmLabel!;
+    if (widget.options.mode == Ps5FilePickerMode.file) return '选择文件';
+    final hasDirectorySelection =
+        _selectedPath != null && FileSystemEntity.isDirectorySync(_selectedPath!);
+    return hasDirectorySelection ? '选择所选文件夹' : '选择当前文件夹';
+  }
+
+  bool get _canGoUp =>
+      _currentPath.isNotEmpty && Directory(_currentPath).parent.path != _currentPath;
 
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
-    final width = (size.width - 72).clamp(760.0, 1280.0);
-    final height = (size.height - 72).clamp(540.0, 820.0);
+    final width = math.min(1280.0, math.max(0.0, size.width - 48));
+    final height = math.min(820.0, math.max(0.0, size.height - 48));
     return Center(
       child: SizedBox(
         key: const ValueKey('ps5-file-picker'),
@@ -359,6 +398,7 @@ class _Ps5FilePickerDialogState extends State<Ps5FilePickerDialog> {
                   child: Row(
                     children: [
                       _PickerRoots(
+                        width: width < 560 ? 150 : 210,
                         roots: _roots,
                         currentPath: _currentPath,
                         onOpen: _open,
@@ -370,7 +410,7 @@ class _Ps5FilePickerDialogState extends State<Ps5FilePickerDialog> {
                             _PickerToolbar(
                               currentPath: _currentPath,
                               showHidden: _showHidden,
-                              onUp: _currentPath == '/' ? null : () => _goUp(),
+                              onUp: _canGoUp ? _goUp : null,
                               onHome: _roots.isEmpty
                                   ? null
                                   : () => _open(_roots.first.path),
@@ -389,6 +429,8 @@ class _Ps5FilePickerDialogState extends State<Ps5FilePickerDialog> {
                 ),
                 const Divider(height: 1, color: Color(0x32FFFFFF)),
                 _PickerFooter(
+                  directoryMode: widget.options.mode == Ps5FilePickerMode.directory,
+                  currentPath: _currentPath,
                   selection: _selectedPath,
                   selectionIsDirectory:
                       _selectedPath != null &&
@@ -444,11 +486,17 @@ class _Ps5FilePickerDialogState extends State<Ps5FilePickerDialog> {
         itemCount: _entries.length,
         itemBuilder: (context, index) {
           final entry = _entries[index];
+          final selectable =
+              widget.options.mode == Ps5FilePickerMode.file ||
+              entry.isDirectory;
           return _FileRow(
             entry: entry,
             selected: entry.path == _selectedPath,
-            onTap: () => setState(() => _selectedPath = entry.path),
-            onActivate: () => _activate(entry),
+            selectable: selectable,
+            onTap: selectable
+                ? () => setState(() => _selectedPath = entry.path)
+                : null,
+            onActivate: selectable ? () => _activate(entry) : null,
           );
         },
       ),
@@ -518,11 +566,13 @@ class _PickerHeader extends StatelessWidget {
 
 class _PickerRoots extends StatelessWidget {
   const _PickerRoots({
+    required this.width,
     required this.roots,
     required this.currentPath,
     required this.onOpen,
   });
 
+  final double width;
   final List<Directory> roots;
   final String currentPath;
   final ValueChanged<String> onOpen;
@@ -530,7 +580,7 @@ class _PickerRoots extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 210,
+      width: width,
       child: ListView(
         padding: const EdgeInsets.fromLTRB(12, 16, 12, 16),
         children: [
@@ -758,82 +808,89 @@ class _FileRow extends StatelessWidget {
   const _FileRow({
     required this.entry,
     required this.selected,
+    required this.selectable,
     required this.onTap,
     required this.onActivate,
   });
 
   final _FileEntry entry;
   final bool selected;
-  final VoidCallback onTap;
-  final VoidCallback onActivate;
+  final bool selectable;
+  final VoidCallback? onTap;
+  final VoidCallback? onActivate;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 5),
-      child: Stack(
-        children: [
-          Material(
-            color: selected ? Ps5Colors.menuHighlight : Colors.transparent,
-            borderRadius: BorderRadius.circular(1),
-            child: InkWell(
-              onTap: () {
-                Ps5UiSounds.tick();
-                onTap();
-              },
-              onDoubleTap: onActivate,
+      child: Opacity(
+        opacity: selectable ? 1 : 0.45,
+        child: Stack(
+          children: [
+            Material(
+              color: selected ? Ps5Colors.menuHighlight : Colors.transparent,
               borderRadius: BorderRadius.circular(1),
-              hoverColor: Ps5Colors.menuHighlight.withValues(alpha: 0.55),
-              child: SizedBox(
-                height: 54,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 13),
-                  child: Row(
-                    children: [
-                      Icon(
-                        entry.isDirectory
-                            ? Icons.folder_rounded
-                            : _fileIcon(entry.name),
-                        color: entry.isDirectory
-                            ? const Color(0xFFFFCE5A)
-                            : selected
-                            ? Ps5Colors.text
-                            : Ps5Colors.menuMuted,
-                        size: 25,
-                      ),
-                      const SizedBox(width: 13),
-                      Expanded(
-                        child: Text(
-                          entry.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Ps5Colors.text,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
+              child: InkWell(
+                onTap: onTap == null
+                    ? null
+                    : () {
+                        Ps5UiSounds.tick();
+                        onTap!();
+                      },
+                onDoubleTap: onActivate,
+                borderRadius: BorderRadius.circular(1),
+                hoverColor: Ps5Colors.menuHighlight.withValues(alpha: 0.55),
+                child: SizedBox(
+                  height: 54,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 13),
+                    child: Row(
+                      children: [
+                        Icon(
+                          entry.isDirectory
+                              ? Icons.folder_rounded
+                              : _fileIcon(entry.name),
+                          color: entry.isDirectory
+                              ? const Color(0xFFFFCE5A)
+                              : selected
+                              ? Ps5Colors.text
+                              : Ps5Colors.menuMuted,
+                          size: 25,
+                        ),
+                        const SizedBox(width: 13),
+                        Expanded(
+                          child: Text(
+                            entry.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Ps5Colors.text,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ),
-                      ),
-                      if (entry.isDirectory)
-                        const Icon(
-                          Icons.chevron_right_rounded,
-                          color: Ps5Colors.menuMuted,
-                          size: 20,
-                        ),
-                    ],
+                        if (entry.isDirectory)
+                          const Icon(
+                            Icons.chevron_right_rounded,
+                            color: Ps5Colors.menuMuted,
+                            size: 20,
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          Positioned.fill(
-            child: Ps5AnimatedFocusBorder(
-              active: selected,
-              borderRadius: 1,
-              strokeWidth: 1.5,
+            Positioned.fill(
+              child: Ps5AnimatedFocusBorder(
+                active: selected,
+                borderRadius: 1,
+                strokeWidth: 1.5,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -841,6 +898,8 @@ class _FileRow extends StatelessWidget {
 
 class _PickerFooter extends StatelessWidget {
   const _PickerFooter({
+    required this.directoryMode,
+    required this.currentPath,
     required this.selection,
     required this.selectionIsDirectory,
     required this.acceptLabel,
@@ -849,6 +908,8 @@ class _PickerFooter extends StatelessWidget {
     required this.onAccept,
   });
 
+  final bool directoryMode;
+  final String currentPath;
   final String? selection;
   final bool selectionIsDirectory;
   final String acceptLabel;
@@ -858,6 +919,13 @@ class _PickerFooter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final summary = directoryMode
+        ? (selection != null && selectionIsDirectory
+              ? '文件夹  $selection'
+              : '当前文件夹  $currentPath')
+        : (selection == null
+              ? '选择一个项目'
+              : '${selectionIsDirectory ? '文件夹' : '文件'}  $selection');
     return SizedBox(
       height: 76,
       child: Padding(
@@ -866,9 +934,7 @@ class _PickerFooter extends StatelessWidget {
           children: [
             Expanded(
               child: Text(
-                selection == null
-                    ? '选择一个项目'
-                    : '${selectionIsDirectory ? '文件夹' : '文件'}  $selection',
+                summary,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(

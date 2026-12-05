@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +9,7 @@ import '../adaptive/ps5_chrome.dart';
 import '../adaptive/ps5_menu.dart';
 import '../adaptive/ps5_sounds.dart';
 import '../controllers/library_actions.dart';
+import '../controllers/ps5_game_sessions.dart';
 import '../controllers/ps5_input.dart';
 import '../models/game_engine.dart';
 import '../models/game_entry.dart';
@@ -24,9 +26,10 @@ final _libraryTabs = <({String id, String label, GameEngineKind? engine})>[
 ];
 
 class Ps5GameLibraryPage extends ConsumerStatefulWidget {
-  const Ps5GameLibraryPage({super.key, required this.onClose});
+  const Ps5GameLibraryPage({super.key, required this.onClose, this.jumpTarget});
 
   final VoidCallback onClose;
+  final ({String path, int token})? jumpTarget;
 
   @override
   ConsumerState<Ps5GameLibraryPage> createState() => _Ps5GameLibraryPageState();
@@ -34,6 +37,7 @@ class Ps5GameLibraryPage extends ConsumerStatefulWidget {
 
 class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
   final GlobalKey _filterButtonKey = GlobalKey();
+  final ScrollController _gridController = ScrollController();
   final _scope = FocusScopeNode(debugLabel: 'PS5 game library');
   final _tabFocusNodes = [
     for (final tab in _libraryTabs)
@@ -42,22 +46,71 @@ class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
   int _tabIndex = 0;
   GameLibrarySort _sort = GameLibrarySort.recentlyPlayed;
   GameEngineKind? _engineFilter;
-  int _selectedIndex = 0;
   int _tabDirection = 1;
+  String? _pendingJumpPath;
+  double _gridWidth = 0;
 
   @override
   void initState() {
     super.initState();
-    _focusSelectedTabAfterLayout(force: true);
+    if (widget.jumpTarget != null) {
+      _pendingJumpPath = widget.jumpTarget!.path;
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _scrollToJumpTarget(),
+      );
+    } else {
+      _focusSelectedTabAfterLayout(force: true);
+    }
+  }
+
+  @override
+  void didUpdateWidget(Ps5GameLibraryPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.jumpTarget != oldWidget.jumpTarget &&
+        widget.jumpTarget != null) {
+      setState(() {
+        _tabIndex = 0;
+        _engineFilter = null;
+        _pendingJumpPath = widget.jumpTarget!.path;
+      });
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _scrollToJumpTarget(),
+      );
+    }
   }
 
   @override
   void dispose() {
+    _gridController.dispose();
     for (final node in _tabFocusNodes) {
       node.dispose();
     }
     _scope.dispose();
     super.dispose();
+  }
+
+  void _scrollToJumpTarget() {
+    final targetPath = _pendingJumpPath;
+    if (!mounted || targetPath == null || !_gridController.hasClients) return;
+    final games = _visibleGames(ref.read(libraryProvider));
+    final index = games.indexWhere((entry) => entry.path == targetPath);
+    if (index < 0) {
+      _pendingJumpPath = null;
+      return;
+    }
+    final contentWidth = math.max(1.0, _gridWidth - 56);
+    final columns = ((contentWidth + 18) / (286 + 18)).ceil().clamp(1, 100);
+    final tileExtent = (contentWidth - (columns - 1) * 18) / columns;
+    final row = index ~/ columns;
+    final rowTop = 8.0 + row * (tileExtent + 20);
+    final rowBottom = rowTop + tileExtent;
+    final current = _gridController.offset;
+    final viewport = _gridController.position.viewportDimension;
+    if (rowTop < current || rowBottom > current + viewport) {
+      _gridController.jumpTo(
+        (rowTop - 40).clamp(0.0, _gridController.position.maxScrollExtent),
+      );
+    }
   }
 
   void _focusSelectedTabAfterLayout({bool force = false}) {
@@ -80,7 +133,9 @@ class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
     setState(() {
       _tabDirection = index > _tabIndex ? 1 : -1;
       _tabIndex = index;
-      _selectedIndex = 0;
+      if (_libraryTabs[index].engine != null) {
+        _engineFilter = null;
+      }
     });
     _focusSelectedTabAfterLayout();
   }
@@ -123,6 +178,7 @@ class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
   }
 
   Future<void> _openFilterMenu() async {
+    final allowEngineFilter = _libraryTabs[_tabIndex].engine == null;
     final result = await showPs5ListMenu<Object?>(
       context,
       anchor: _filterAnchor(),
@@ -151,25 +207,26 @@ class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
             ),
           ],
         ),
-        Ps5MenuSection(
-          title: '筛选',
-          items: [
-            Ps5MenuItem(
-              id: 'engine',
-              label: '运行引擎',
-              trailing: _engineFilter?.label,
-              value: _engineFilter,
-              choices: [
-                const Ps5MenuChoice(value: null, label: '全部'),
-                for (final engine in GameEngineKind.values)
-                  Ps5MenuChoice(value: engine, label: engine.label),
-              ],
-            ),
-          ],
-        ),
+        if (allowEngineFilter)
+          Ps5MenuSection(
+            title: '筛选',
+            items: [
+              Ps5MenuItem(
+                id: 'engine',
+                label: '运行引擎',
+                trailing: _engineFilter?.label,
+                value: _engineFilter,
+                choices: [
+                  const Ps5MenuChoice(value: null, label: '全部'),
+                  for (final engine in GameEngineKind.values)
+                    Ps5MenuChoice(value: engine, label: engine.label),
+                ],
+              ),
+            ],
+          ),
       ],
-      footerLabel: '重置筛选',
-      footerEnabled: _engineFilter != null,
+      footerLabel: allowEngineFilter ? '重置筛选' : null,
+      footerEnabled: allowEngineFilter && _engineFilter != null,
     );
     if (!mounted) return;
     _focusSelectedTabAfterLayout();
@@ -187,6 +244,8 @@ class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
   }
 
   Future<void> _openGameMenu(GameEntry entry, LibraryActions actions) async {
+    final sessionScope = Ps5GameSessionScope.maybeOf(context);
+    final resident = sessionScope?.contains(entry.id) == true;
     final result = await showPs5ListMenu<int>(
       context,
       header: Row(
@@ -195,7 +254,12 @@ class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
             dimension: 52,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(3),
-              child: Ps5CoverArt(entry: entry),
+              child: Ps5CoverArt(
+                entry: entry,
+                borderRadius: 3,
+                showTitle: false,
+                showEngineBadge: false,
+              ),
             ),
           ),
           const SizedBox(width: 13),
@@ -229,8 +293,19 @@ class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
       sections: [
         Ps5MenuSection(
           items: [
-            const Ps5MenuItem(id: 'play', label: '开始游戏', value: 0),
+            Ps5MenuItem(
+              id: 'play',
+              label: resident ? '继续游玩' : '开始游戏',
+              value: 0,
+            ),
             const Ps5MenuItem(id: 'edit', label: '编辑项目', value: 1),
+            if (resident)
+              const Ps5MenuItem(
+                id: 'close',
+                label: '关闭游戏',
+                value: 3,
+                destructive: true,
+              ),
             const Ps5MenuItem(
               id: 'delete',
               label: '从库中移除',
@@ -247,6 +322,8 @@ class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
         actions.launch(entry);
       case 'edit':
         actions.editGame(entry);
+      case 'close':
+        sessionScope?.closeSession?.call(entry.id);
       case 'delete':
         actions.confirmDelete(entry);
     }
@@ -256,9 +333,6 @@ class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
   Widget build(BuildContext context) {
     final library = ref.watch(libraryProvider);
     final games = _visibleGames(library);
-    if (_selectedIndex >= games.length) {
-      _selectedIndex = games.isEmpty ? 0 : games.length - 1;
-    }
     final actions = LibraryActions(context, ref);
     return FocusScope(
       node: _scope,
@@ -307,6 +381,16 @@ class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
                     fontSize: 14,
                   ),
                 ),
+                if (_engineFilter != null) ...[
+                  const SizedBox(width: 16),
+                  Text(
+                    '筛选：${_engineFilter!.label}',
+                    style: const TextStyle(
+                      color: Ps5Colors.accent,
+                      fontSize: 14,
+                    ),
+                  ),
+                ],
                 const Spacer(),
                 Text(
                   '排序：$_sortLabel',
@@ -327,6 +411,7 @@ class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
                   padding: const EdgeInsets.only(left: 28, right: 8, top: 8),
                   child: _FilterButton(
                     key: _filterButtonKey,
+                    hasFilter: _engineFilter != null,
                     onPressed: _openFilterMenu,
                   ),
                 ),
@@ -349,40 +434,67 @@ class _Ps5GameLibraryPageState extends ConsumerState<Ps5GameLibraryPage> {
                                     ),
                                   ),
                                   const SizedBox(height: 16),
-                                  Ps5Button(
-                                    primary: true,
-                                    icon: Icons.folder_open_rounded,
-                                    onPressed: actions.pickDirectory,
-                                    child: const Text('选择游戏文件夹'),
+                                  Wrap(
+                                    spacing: 12,
+                                    runSpacing: 10,
+                                    alignment: WrapAlignment.center,
+                                    children: [
+                                      if (_engineFilter != null)
+                                        Ps5Button(
+                                          icon: Icons.filter_alt_off_rounded,
+                                          onPressed: () => setState(
+                                            () => _engineFilter = null,
+                                          ),
+                                          child: const Text('重置筛选'),
+                                        ),
+                                      Ps5Button(
+                                        primary: true,
+                                        icon: Icons.folder_open_rounded,
+                                        onPressed: actions.pickDirectory,
+                                        child: const Text('选择游戏文件夹'),
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ),
                             )
-                          : GridView.builder(
-                              padding: const EdgeInsets.fromLTRB(8, 8, 48, 36),
-                              gridDelegate:
-                                  const SliverGridDelegateWithMaxCrossAxisExtent(
-                                    maxCrossAxisExtent: 286,
-                                    mainAxisSpacing: 20,
-                                    crossAxisSpacing: 18,
-                                    childAspectRatio: 1,
+                          : LayoutBuilder(
+                              builder: (context, constraints) {
+                                _gridWidth = constraints.maxWidth;
+                                return GridView.builder(
+                                  controller: _gridController,
+                                  padding: const EdgeInsets.fromLTRB(
+                                    8,
+                                    8,
+                                    48,
+                                    36,
                                   ),
-                              itemCount: games.length,
-                              itemBuilder: (context, index) {
-                                final entry = games[index];
-                                return _LibraryGridTile(
-                                  key: ValueKey(
-                                    'ps5-game-library-tile-${entry.path}',
-                                  ),
-                                  entry: entry,
-                                  selected: index == _selectedIndex,
-                                  onFocus: () {
-                                    if (_selectedIndex != index) {
-                                      setState(() => _selectedIndex = index);
-                                    }
+                                  gridDelegate:
+                                      const SliverGridDelegateWithMaxCrossAxisExtent(
+                                        maxCrossAxisExtent: 286,
+                                        mainAxisSpacing: 20,
+                                        crossAxisSpacing: 18,
+                                        childAspectRatio: 1,
+                                      ),
+                                  itemCount: games.length,
+                                  itemBuilder: (context, index) {
+                                    final entry = games[index];
+                                    return _LibraryGridTile(
+                                      key: ValueKey(
+                                        'ps5-game-library-tile-${entry.path}',
+                                      ),
+                                      entry: entry,
+                                      autoFocus: entry.path == _pendingJumpPath,
+                                      onAutoFocused: () {
+                                        if (_pendingJumpPath == entry.path) {
+                                          _pendingJumpPath = null;
+                                        }
+                                      },
+                                      onOpen: () => actions.launch(entry),
+                                      onMenu: () =>
+                                          _openGameMenu(entry, actions),
+                                    );
                                   },
-                                  onOpen: () => actions.launch(entry),
-                                  onMenu: () => _openGameMenu(entry, actions),
                                 );
                               },
                             ),
@@ -495,6 +607,7 @@ class _LibraryTabState extends State<_LibraryTab> {
       onShowFocusHighlight: (value) => setState(() => _showFocus = value),
       shortcuts: const {
         SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.numpadEnter): ActivateIntent(),
         SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
         SingleActivator(LogicalKeyboardKey.gameButtonA): ActivateIntent(),
         SingleActivator(LogicalKeyboardKey.gameButton8): ActivateIntent(),
@@ -548,9 +661,14 @@ class _LibraryTabState extends State<_LibraryTab> {
 }
 
 class _FilterButton extends StatefulWidget {
-  const _FilterButton({super.key, required this.onPressed});
+  const _FilterButton({
+    super.key,
+    required this.onPressed,
+    this.hasFilter = false,
+  });
 
   final VoidCallback onPressed;
+  final bool hasFilter;
 
   @override
   State<_FilterButton> createState() => _FilterButtonState();
@@ -558,9 +676,11 @@ class _FilterButton extends StatefulWidget {
 
 class _FilterButtonState extends State<_FilterButton> {
   bool _focused = false;
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
+    final active = _focused || _hovered;
     return Tooltip(
       message: '排序与筛选',
       child: FocusableActionDetector(
@@ -568,10 +688,13 @@ class _FilterButtonState extends State<_FilterButton> {
           if (value) Ps5UiSounds.tick();
           setState(() => _focused = value);
         },
+        mouseCursor: SystemMouseCursors.click,
         shortcuts: const {
           SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.numpadEnter): ActivateIntent(),
           SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
           SingleActivator(LogicalKeyboardKey.gameButtonA): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.gameButton8): ActivateIntent(),
         },
         actions: {
           ActivateIntent: CallbackAction<ActivateIntent>(
@@ -582,25 +705,58 @@ class _FilterButtonState extends State<_FilterButton> {
             },
           ),
         },
-        child: GestureDetector(
-          onTap: () {
-            Ps5UiSounds.confirm();
-            widget.onPressed();
-          },
-          child: AnimatedContainer(
-            key: const ValueKey('ps5-library-filter-button'),
-            duration: const Duration(milliseconds: 160),
-            width: 52,
-            height: 52,
-            decoration: BoxDecoration(
-              color: _focused
-                  ? const Color(0xFFE8EEF6)
-                  : const Color(0xFF23262E),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              Icons.sort_rounded,
-              color: _focused ? Ps5Colors.background : Ps5Colors.text,
+        child: MouseRegion(
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: GestureDetector(
+            onTap: () {
+              Ps5UiSounds.confirm();
+              widget.onPressed();
+            },
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                AnimatedContainer(
+                  key: const ValueKey('ps5-library-filter-button'),
+                  duration: const Duration(milliseconds: 160),
+                  width: 52,
+                  height: 52,
+                  decoration: BoxDecoration(
+                    color: active
+                        ? const Color(0xFFE8EEF6)
+                        : const Color(0xFF23262E),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    Icons.sort_rounded,
+                    color: active ? Ps5Colors.background : Ps5Colors.text,
+                  ),
+                ),
+                Positioned.fill(
+                  child: Ps5AnimatedFocusBorder(
+                    active: active,
+                    borderRadius: 26,
+                    strokeWidth: 1.5,
+                  ),
+                ),
+                if (widget.hasFilter)
+                  Positioned(
+                    right: 2,
+                    top: 2,
+                    child: Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: Ps5Colors.accent,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: Ps5Colors.background,
+                          width: 1.5,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
         ),
@@ -613,17 +769,17 @@ class _LibraryGridTile extends StatefulWidget {
   const _LibraryGridTile({
     super.key,
     required this.entry,
-    required this.selected,
-    required this.onFocus,
     required this.onOpen,
     required this.onMenu,
+    this.autoFocus = false,
+    this.onAutoFocused,
   });
 
   final GameEntry entry;
-  final bool selected;
-  final VoidCallback onFocus;
   final VoidCallback onOpen;
   final VoidCallback onMenu;
+  final bool autoFocus;
+  final VoidCallback? onAutoFocused;
 
   @override
   State<_LibraryGridTile> createState() => _LibraryGridTileState();
@@ -632,6 +788,31 @@ class _LibraryGridTile extends StatefulWidget {
 class _LibraryGridTileState extends State<_LibraryGridTile> {
   final _focusNode = FocusNode(debugLabel: 'PS5 library game');
   Timer? _hoverTimer;
+  bool _focused = false;
+  bool _hovered = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autoFocus) _scheduleAutoFocus();
+  }
+
+  @override
+  void didUpdateWidget(_LibraryGridTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.autoFocus && !oldWidget.autoFocus) {
+      _scheduleAutoFocus();
+    }
+  }
+
+  void _scheduleAutoFocus() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.autoFocus) return;
+      _focusNode.requestFocus();
+      Scrollable.ensureVisible(context, alignment: 0.3);
+      widget.onAutoFocused?.call();
+    });
+  }
 
   @override
   void dispose() {
@@ -642,20 +823,20 @@ class _LibraryGridTileState extends State<_LibraryGridTile> {
 
   @override
   Widget build(BuildContext context) {
-    final active = widget.selected;
+    final active = _focused || _hovered;
     return FocusableActionDetector(
       focusNode: _focusNode,
       onFocusChange: (value) {
-        if (value) {
-          Ps5UiSounds.tick();
-          widget.onFocus();
-        }
+        if (value) Ps5UiSounds.tick();
+        setState(() => _focused = value);
       },
       shortcuts: const {
         SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.numpadEnter): ActivateIntent(),
         SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
         SingleActivator(LogicalKeyboardKey.gameButtonA): ActivateIntent(),
         SingleActivator(LogicalKeyboardKey.gameButton8): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.contextMenu): Ps5MenuIntent(),
       },
       actions: {
         ActivateIntent: CallbackAction<ActivateIntent>(
@@ -665,9 +846,17 @@ class _LibraryGridTileState extends State<_LibraryGridTile> {
             return null;
           },
         ),
+        Ps5MenuIntent: CallbackAction<Ps5MenuIntent>(
+          onInvoke: (_) {
+            Ps5UiSounds.confirm();
+            widget.onMenu();
+            return null;
+          },
+        ),
       },
       child: MouseRegion(
         onEnter: (_) {
+          setState(() => _hovered = true);
           _hoverTimer?.cancel();
           _hoverTimer = Timer(const Duration(milliseconds: 180), () {
             if (mounted && ModalRoute.isCurrentOf(context) == true) {
@@ -676,6 +865,7 @@ class _LibraryGridTileState extends State<_LibraryGridTile> {
           });
         },
         onExit: (_) {
+          setState(() => _hovered = false);
           _hoverTimer?.cancel();
           _hoverTimer = null;
         },
@@ -702,7 +892,11 @@ class _LibraryGridTileState extends State<_LibraryGridTile> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  Ps5CoverArt(entry: widget.entry),
+                  Ps5CoverArt(
+                    entry: widget.entry,
+                    showTitle: false,
+                    showEngineBadge: true,
+                  ),
                   Positioned(
                     left: 0,
                     right: 0,

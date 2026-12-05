@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -27,13 +28,13 @@ class Ps5PlayerRouteGuard extends StatelessWidget {
   }
 
   KeyEventResult _handleKeyEvent(FocusNode _, KeyEvent event) {
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
-      return KeyEventResult.ignored;
-    }
-    // PlayerScene 内 Esc 只允许交给已经打开的菜单处理；路由守卫永远吞掉，
-    // 防止系统返回或 Material 路由把 Esc 当成退出大屏。
+    // 游戏输入与已打开的菜单优先消费 Esc；路由守卫只兜底吸收未被消费的 Esc，
+    // 防止系统返回、Material 路由或宿主窗口把 Esc 当成退出全屏或离开大屏。
     if (event.logicalKey == LogicalKeyboardKey.escape) {
       return KeyEventResult.handled;
+    }
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
     }
     if (!opensMenu(event)) return KeyEventResult.ignored;
     if (event is KeyDownEvent && !event.synthesized) onToggleMenu();
@@ -73,6 +74,7 @@ class Ps5PlayerMenu extends StatefulWidget {
     this.screenshotMessage,
     this.onScreenshot,
     this.onVolumeChanged,
+    this.onCloseGame,
     this.onExitBigScreen,
     this.onCloseApp,
     this.now,
@@ -93,6 +95,7 @@ class Ps5PlayerMenu extends StatefulWidget {
   final VoidCallback onExit;
   final FutureOr<void> Function()? onScreenshot;
   final ValueChanged<double>? onVolumeChanged;
+  final FutureOr<void> Function()? onCloseGame;
   final FutureOr<void> Function()? onExitBigScreen;
   final FutureOr<void> Function()? onCloseApp;
   final DateTime Function()? now;
@@ -107,7 +110,9 @@ class _Ps5PlayerMenuState extends State<Ps5PlayerMenu> {
   final FocusNode _mainActionFocus = FocusNode(
     debugLabel: 'ps5-player-main-action',
   );
-  final FocusNode _panelFocus = FocusNode(debugLabel: 'ps5-player-panel');
+  final FocusScopeNode _panelFocus = FocusScopeNode(
+    debugLabel: 'ps5-player-panel',
+  );
   _Ps5PlayerPanel? _panel;
 
   static bool _isToggle(KeyEvent event) {
@@ -172,6 +177,14 @@ class _Ps5PlayerMenuState extends State<Ps5PlayerMenu> {
     if (result is Future<void>) unawaited(result);
   }
 
+  void _activateCloseGame() {
+    final callback = widget.onCloseGame;
+    if (callback == null) return;
+    _closePanel(playSound: false);
+    final result = callback();
+    if (result is Future<void>) unawaited(result);
+  }
+
   void _activateExitBigScreen() {
     final callback = widget.onExitBigScreen;
     if (callback == null) return;
@@ -233,52 +246,55 @@ class _Ps5PlayerMenuState extends State<Ps5PlayerMenu> {
                     alignment: Alignment.bottomCenter,
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 1380),
-                      child: ExcludeFocus(
-                        excluding: _panel != null,
-                        child: AnimatedOpacity(
-                          opacity: _panel == null ? 1 : 0.35,
-                          duration: const Duration(milliseconds: 150),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              _Ps5PlayerInfoRail(
-                                title: widget.title,
-                                screenshotPath: widget.screenshotPath,
-                                addedAt: widget.addedAt,
-                                lastPlayedAt: widget.lastPlayedAt,
-                                sessionStartedAt: widget.sessionStartedAt,
-                                engineLabel: widget.engineLabel,
-                              ),
-                              if (widget.screenshotMessage != null) ...[
-                                const SizedBox(height: 8),
-                                Text(
-                                  widget.screenshotMessage!,
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    color: Ps5Colors.textMuted,
-                                    fontSize: 12,
+                      child: IgnorePointer(
+                        ignoring: _panel != null,
+                        child: ExcludeFocus(
+                          excluding: _panel != null,
+                          child: AnimatedOpacity(
+                            opacity: _panel == null ? 1 : 0.35,
+                            duration: const Duration(milliseconds: 150),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _Ps5PlayerInfoRail(
+                                  title: widget.title,
+                                  screenshotPath: widget.screenshotPath,
+                                  addedAt: widget.addedAt,
+                                  lastPlayedAt: widget.lastPlayedAt,
+                                  sessionStartedAt: widget.sessionStartedAt,
+                                  engineLabel: widget.engineLabel,
+                                ),
+                                if (widget.screenshotMessage != null) ...[
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    widget.screenshotMessage!,
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      color: Ps5Colors.textMuted,
+                                      fontSize: 12,
+                                    ),
                                   ),
+                                ],
+                                const SizedBox(height: 18),
+                                _Ps5PlayerActionRail(
+                                  focusNode: _mainActionFocus,
+                                  showFps: widget.showFps,
+                                  screenshotBusy: widget.screenshotBusy,
+                                  masterVolume: widget.masterVolume,
+                                  onHome: widget.onExit,
+                                  onSettings: () =>
+                                      _openPanel(_Ps5PlayerPanel.settings),
+                                  onScreenshot: _activateScreenshot,
+                                  onAbout: () =>
+                                      _openPanel(_Ps5PlayerPanel.about),
+                                  onVolume: () =>
+                                      _openPanel(_Ps5PlayerPanel.volume),
+                                  onPower: () =>
+                                      _openPanel(_Ps5PlayerPanel.power),
                                 ),
                               ],
-                              const SizedBox(height: 18),
-                              _Ps5PlayerActionRail(
-                                focusNode: _mainActionFocus,
-                                showFps: widget.showFps,
-                                screenshotBusy: widget.screenshotBusy,
-                                masterVolume: widget.masterVolume,
-                                onHome: widget.onExit,
-                                onSettings: () =>
-                                    _openPanel(_Ps5PlayerPanel.settings),
-                                onScreenshot: _activateScreenshot,
-                                onAbout: () =>
-                                    _openPanel(_Ps5PlayerPanel.about),
-                                onVolume: () =>
-                                    _openPanel(_Ps5PlayerPanel.volume),
-                                onPower: () =>
-                                    _openPanel(_Ps5PlayerPanel.power),
-                              ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
@@ -295,17 +311,21 @@ class _Ps5PlayerMenuState extends State<Ps5PlayerMenu> {
   }
 
   Widget _buildSecondaryPanel(BuildContext context) {
-    return switch (_panel!) {
+    final panel = switch (_panel!) {
       _Ps5PlayerPanel.settings => _buildSettingsPanel(),
-      _Ps5PlayerPanel.volume => _buildVolumePanel(),
+      _Ps5PlayerPanel.volume => _buildVolumePanel(context),
       _Ps5PlayerPanel.about => _buildAboutPanel(),
-      _Ps5PlayerPanel.power => _buildPowerPanel(),
+      _Ps5PlayerPanel.power => _buildPowerPanel(context),
     };
+    return Positioned.fill(
+      child: FocusScope(node: _panelFocus, autofocus: true, child: panel),
+    );
   }
 
   Widget _buildSettingsPanel() {
     return _Ps5PanelOverlay(
       alignment: Alignment.centerRight,
+      onDismiss: _closePanel,
       child: _Ps5SidePanel(
         title: '设置',
         onClose: _closePanel,
@@ -314,10 +334,12 @@ class _Ps5PlayerMenuState extends State<Ps5PlayerMenu> {
             Ps5SettingRow(
               label: '显示帧率',
               caption: widget.showFps ? '已开启' : '已关闭',
+              autofocus: true,
               control: Ps5Switch(
                 value: widget.showFps,
                 onChanged: widget.onShowFpsChanged,
               ),
+              onPressed: () => widget.onShowFpsChanged(!widget.showFps),
             ),
             const Divider(height: 1, thickness: 0.6, color: Ps5Colors.line),
             const Ps5SettingRow(
@@ -332,87 +354,121 @@ class _Ps5PlayerMenuState extends State<Ps5PlayerMenu> {
     );
   }
 
-  Widget _buildVolumePanel() {
+  Widget _buildVolumePanel(BuildContext context) {
     final volume = widget.masterVolume.clamp(0.0, 1.0);
+    final maxWidth = math.min(
+      520.0,
+      math.max(0.0, MediaQuery.sizeOf(context).width - 48),
+    );
     return _Ps5PanelOverlay(
       alignment: Alignment.center,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 520),
-        child: Ps5MenuPanel(
-          width: 520,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(26, 22, 26, 18),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        '音量',
-                        style: TextStyle(
-                          color: Ps5Colors.text,
-                          fontSize: 22,
-                          fontWeight: FontWeight.w400,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      '${(volume * 100).round()}%',
-                      style: const TextStyle(
-                        color: Ps5Colors.textMuted,
-                        fontSize: 16,
-                        fontFeatures: [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 22),
-                Row(
-                  children: [
-                    Icon(
-                      volume <= 0.001
-                          ? Icons.volume_off_rounded
-                          : Icons.volume_up_rounded,
-                      color: Ps5Colors.textMuted,
-                      size: 24,
-                    ),
-                    const SizedBox(width: 18),
-                    Expanded(
-                      child: SliderTheme(
-                        data: SliderTheme.of(context).copyWith(
-                          activeTrackColor: Ps5Colors.accent,
-                          inactiveTrackColor: Ps5Colors.line,
-                          thumbColor: Ps5Colors.text,
-                          overlayColor: Ps5Colors.accentSoft,
-                          trackHeight: 2,
-                          thumbShape: const RoundSliderThumbShape(
-                            enabledThumbRadius: 5,
-                          ),
-                          overlayShape: const RoundSliderOverlayShape(
-                            overlayRadius: 14,
+      onDismiss: _closePanel,
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxWidth),
+          child: Ps5MenuPanel(
+            width: maxWidth,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(26, 22, 26, 18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          '音量',
+                          style: TextStyle(
+                            color: Ps5Colors.text,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w400,
                           ),
                         ),
-                        child: Slider(
-                          value: volume,
-                          autofocus: true,
-                          onChanged: widget.onVolumeChanged,
+                      ),
+                      Text(
+                        '${(volume * 100).round()}%',
+                        style: const TextStyle(
+                          color: Ps5Colors.textMuted,
+                          fontSize: 16,
+                          fontFeatures: [FontFeature.tabularFigures()],
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: Ps5Button(
-                    sound: Ps5UiSound.back,
-                    onPressed: _closePanel,
-                    child: const Text('关闭'),
+                    ],
                   ),
-                ),
-              ],
+                  const SizedBox(height: 22),
+                  Focus(
+                    canRequestFocus: false,
+                    onKeyEvent: (_, event) {
+                      if ((event is! KeyDownEvent &&
+                              event is! KeyRepeatEvent) ||
+                          widget.onVolumeChanged == null) {
+                        return KeyEventResult.ignored;
+                      }
+                      final action = ps5InputAction(event.logicalKey);
+                      if (action == Ps5InputAction.left) {
+                        Ps5UiSounds.tick();
+                        widget.onVolumeChanged!(
+                          (volume - 0.05).clamp(0.0, 1.0),
+                        );
+                        return KeyEventResult.handled;
+                      }
+                      if (action == Ps5InputAction.right) {
+                        Ps5UiSounds.tick();
+                        widget.onVolumeChanged!(
+                          (volume + 0.05).clamp(0.0, 1.0),
+                        );
+                        return KeyEventResult.handled;
+                      }
+                      return KeyEventResult.ignored;
+                    },
+                    child: Row(
+                      children: [
+                        Icon(
+                          volume <= 0.001
+                              ? Icons.volume_off_rounded
+                              : Icons.volume_up_rounded,
+                          color: Ps5Colors.textMuted,
+                          size: 24,
+                        ),
+                        const SizedBox(width: 18),
+                        Expanded(
+                          child: SliderTheme(
+                            data: SliderTheme.of(context).copyWith(
+                              activeTrackColor: Ps5Colors.accent,
+                              inactiveTrackColor: Ps5Colors.line,
+                              thumbColor: Ps5Colors.text,
+                              overlayColor: Ps5Colors.accentSoft,
+                              trackHeight: 2,
+                              thumbShape: const RoundSliderThumbShape(
+                                enabledThumbRadius: 5,
+                              ),
+                              overlayShape: const RoundSliderOverlayShape(
+                                overlayRadius: 14,
+                              ),
+                            ),
+                            child: Slider(
+                              value: volume,
+                              autofocus: true,
+                              onChanged: widget.onVolumeChanged,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Ps5Button(
+                      sound: Ps5UiSound.back,
+                      onPressed: _closePanel,
+                      child: const Text('关闭'),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -423,8 +479,10 @@ class _Ps5PlayerMenuState extends State<Ps5PlayerMenu> {
   Widget _buildAboutPanel() {
     return _Ps5PanelOverlay(
       alignment: Alignment.centerRight,
+      onDismiss: _closePanel,
       child: _Ps5SidePanel(
         title: '关于',
+        autofocusClose: true,
         onClose: _closePanel,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(26, 18, 26, 26),
@@ -474,70 +532,112 @@ class _Ps5PlayerMenuState extends State<Ps5PlayerMenu> {
     );
   }
 
-  Widget _buildPowerPanel() {
+  Widget _buildPowerPanel(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final maxWidth = math.min(520.0, math.max(0.0, size.width - 48));
+    final maxHeight = math.max(0.0, size.height - 48);
     return _Ps5PanelOverlay(
       alignment: Alignment.center,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 520),
-        child: Ps5MenuPanel(
-          width: 520,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Padding(
-                padding: EdgeInsets.fromLTRB(24, 20, 24, 12),
-                child: Text(
-                  '电源',
-                  style: TextStyle(
-                    color: Ps5Colors.text,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w400,
+      onDismiss: _closePanel,
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxWidth, maxHeight: maxHeight),
+          child: Ps5MenuPanel(
+            width: maxWidth,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(24, 20, 24, 12),
+                    child: Text(
+                      '电源',
+                      style: TextStyle(
+                        color: Ps5Colors.text,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w400,
+                      ),
+                    ),
                   ),
-                ),
-              ),
-              const Divider(height: 1, thickness: 0.6, color: Ps5Colors.line),
-              _Ps5PowerChoice(
-                icon: Icons.close_rounded,
-                label: '关闭 Art3m1s',
-                caption: '结束当前应用',
-                sound: Ps5UiSound.back,
-                destructive: true,
-                enabled: widget.onCloseApp != null,
-                autofocus: true,
-                onPressed: _activateCloseApp,
-              ),
-              const Divider(height: 1, thickness: 0.6, color: Ps5Colors.line),
-              _Ps5PowerChoice(
-                icon: Icons.fullscreen_exit_rounded,
-                label: '退出大屏幕模式',
-                caption: '恢复之前的窗口状态',
-                sound: Ps5UiSound.back,
-                enabled: widget.onExitBigScreen != null,
-                onPressed: _activateExitBigScreen,
-              ),
-              const Divider(height: 1, thickness: 0.6, color: Ps5Colors.line),
-              const _Ps5PowerChoice(
-                icon: Icons.power_settings_new_rounded,
-                label: '关闭电源',
-                caption: '当前平台暂不支持',
-                sound: Ps5UiSound.back,
-                enabled: false,
-                onPressed: null,
-              ),
-              const Divider(height: 1, thickness: 0.6, color: Ps5Colors.line),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 12, 18, 16),
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: Ps5Button(
+                  const Divider(
+                    height: 1,
+                    thickness: 0.6,
+                    color: Ps5Colors.line,
+                  ),
+                  if (widget.onCloseGame != null) ...[
+                    _Ps5PowerChoice(
+                      icon: Icons.stop_circle_outlined,
+                      label: '关闭游戏',
+                      caption: '结束当前游戏并返回主页',
+                      sound: Ps5UiSound.back,
+                      destructive: true,
+                      autofocus: true,
+                      enabled: true,
+                      onPressed: _activateCloseGame,
+                    ),
+                    const Divider(
+                      height: 1,
+                      thickness: 0.6,
+                      color: Ps5Colors.line,
+                    ),
+                  ],
+                  _Ps5PowerChoice(
+                    icon: Icons.close_rounded,
+                    label: '关闭 Art3m1s',
+                    caption: '结束当前应用',
                     sound: Ps5UiSound.back,
-                    onPressed: _closePanel,
-                    child: const Text('取消'),
+                    destructive: true,
+                    enabled: widget.onCloseApp != null,
+                    autofocus: widget.onCloseGame == null,
+                    onPressed: _activateCloseApp,
                   ),
-                ),
+                  const Divider(
+                    height: 1,
+                    thickness: 0.6,
+                    color: Ps5Colors.line,
+                  ),
+                  _Ps5PowerChoice(
+                    icon: Icons.fullscreen_exit_rounded,
+                    label: '退出大屏幕模式',
+                    caption: '恢复之前的窗口状态',
+                    sound: Ps5UiSound.back,
+                    enabled: widget.onExitBigScreen != null,
+                    onPressed: _activateExitBigScreen,
+                  ),
+                  const Divider(
+                    height: 1,
+                    thickness: 0.6,
+                    color: Ps5Colors.line,
+                  ),
+                  const _Ps5PowerChoice(
+                    icon: Icons.power_settings_new_rounded,
+                    label: '关闭电源',
+                    caption: '当前平台暂不支持',
+                    sound: Ps5UiSound.back,
+                    enabled: false,
+                    onPressed: null,
+                  ),
+                  const Divider(
+                    height: 1,
+                    thickness: 0.6,
+                    color: Ps5Colors.line,
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 12, 18, 16),
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: Ps5Button(
+                        sound: Ps5UiSound.back,
+                        onPressed: _closePanel,
+                        child: const Text('取消'),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -656,80 +756,97 @@ class _Ps5PlayerActionRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 88,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          SizedBox(
-            width: 112,
-            child: _Ps5PlayerAction(
-              key: const ValueKey('ps5-player-action-home'),
-              icon: Icons.home_rounded,
-              label: '主页',
-              sound: Ps5UiSound.back,
-              focusNode: focusNode,
-              autofocus: true,
-              onPressed: onHome,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const count = 6;
+        final maxWidth = constraints.maxWidth;
+        final spacing = maxWidth < 680 ? 8.0 : 14.0;
+        final itemWidth = math.min(
+          112.0,
+          math.max(64.0, (maxWidth - spacing * (count - 1)) / count),
+        );
+        return SizedBox(
+          height: 88,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minWidth: maxWidth),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  SizedBox(
+                    width: itemWidth,
+                    child: _Ps5PlayerAction(
+                      key: const ValueKey('ps5-player-action-home'),
+                      icon: Icons.home_rounded,
+                      label: '主页',
+                      sound: Ps5UiSound.back,
+                      focusNode: focusNode,
+                      autofocus: true,
+                      onPressed: onHome,
+                    ),
+                  ),
+                  SizedBox(width: spacing),
+                  SizedBox(
+                    width: itemWidth,
+                    child: _Ps5PlayerAction(
+                      key: const ValueKey('ps5-player-action-settings'),
+                      icon: Icons.settings_rounded,
+                      label: '设置',
+                      caption: showFps ? '帧率已开' : null,
+                      onPressed: onSettings,
+                    ),
+                  ),
+                  SizedBox(width: spacing),
+                  SizedBox(
+                    width: itemWidth,
+                    child: _Ps5PlayerAction(
+                      key: const ValueKey('ps5-player-action-screenshot'),
+                      icon: Icons.photo_camera_rounded,
+                      label: screenshotBusy ? '保存中' : '截图',
+                      busy: screenshotBusy,
+                      onPressed: screenshotBusy ? null : onScreenshot,
+                    ),
+                  ),
+                  SizedBox(width: spacing),
+                  SizedBox(
+                    width: itemWidth,
+                    child: _Ps5PlayerAction(
+                      key: const ValueKey('ps5-player-action-about'),
+                      icon: Icons.info_outline_rounded,
+                      label: '关于',
+                      onPressed: onAbout,
+                    ),
+                  ),
+                  SizedBox(width: spacing),
+                  SizedBox(
+                    width: itemWidth,
+                    child: _Ps5PlayerAction(
+                      key: const ValueKey('ps5-player-action-volume'),
+                      icon: masterVolume <= 0.001
+                          ? Icons.volume_off_rounded
+                          : Icons.volume_up_rounded,
+                      label: '音量',
+                      caption: '${(masterVolume * 100).round()}%',
+                      onPressed: onVolume,
+                    ),
+                  ),
+                  SizedBox(width: spacing),
+                  SizedBox(
+                    width: itemWidth,
+                    child: _Ps5PlayerAction(
+                      key: const ValueKey('ps5-player-action-power'),
+                      icon: Icons.power_settings_new_rounded,
+                      label: '电源',
+                      onPressed: onPower,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-          const SizedBox(width: 14),
-          SizedBox(
-            width: 112,
-            child: _Ps5PlayerAction(
-              key: const ValueKey('ps5-player-action-settings'),
-              icon: Icons.settings_rounded,
-              label: '设置',
-              caption: showFps ? '帧率已开' : null,
-              onPressed: onSettings,
-            ),
-          ),
-          const SizedBox(width: 14),
-          SizedBox(
-            width: 112,
-            child: _Ps5PlayerAction(
-              key: const ValueKey('ps5-player-action-screenshot'),
-              icon: Icons.photo_camera_rounded,
-              label: screenshotBusy ? '保存中' : '截图',
-              busy: screenshotBusy,
-              onPressed: screenshotBusy ? null : onScreenshot,
-            ),
-          ),
-          const SizedBox(width: 14),
-          SizedBox(
-            width: 112,
-            child: _Ps5PlayerAction(
-              key: const ValueKey('ps5-player-action-about'),
-              icon: Icons.info_outline_rounded,
-              label: '关于',
-              onPressed: onAbout,
-            ),
-          ),
-          const SizedBox(width: 14),
-          SizedBox(
-            width: 112,
-            child: _Ps5PlayerAction(
-              key: const ValueKey('ps5-player-action-volume'),
-              icon: masterVolume <= 0.001
-                  ? Icons.volume_off_rounded
-                  : Icons.volume_up_rounded,
-              label: '音量',
-              caption: '${(masterVolume * 100).round()}%',
-              onPressed: onVolume,
-            ),
-          ),
-          const SizedBox(width: 14),
-          SizedBox(
-            width: 112,
-            child: _Ps5PlayerAction(
-              key: const ValueKey('ps5-player-action-power'),
-              icon: Icons.power_settings_new_rounded,
-              label: '电源',
-              onPressed: onPower,
-            ),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -870,28 +987,33 @@ class _Ps5PlayerActionState extends State<_Ps5PlayerAction> {
                   const SizedBox(height: 7),
                   Row(
                     mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Text(
-                        widget.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: active ? Ps5Colors.text : foreground,
-                          fontSize: 12,
-                          fontWeight: active
-                              ? FontWeight.w600
-                              : FontWeight.w400,
+                      Flexible(
+                        child: Text(
+                          widget.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: active ? Ps5Colors.text : foreground,
+                            fontSize: 12,
+                            fontWeight: active
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                          ),
                         ),
                       ),
                       if (widget.caption != null) ...[
                         const SizedBox(width: 5),
-                        Text(
-                          widget.caption!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Ps5Colors.menuMuted,
-                            fontSize: 10,
+                        Flexible(
+                          child: Text(
+                            widget.caption!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Ps5Colors.menuMuted,
+                              fontSize: 10,
+                            ),
                           ),
                         ),
                       ],
@@ -908,20 +1030,37 @@ class _Ps5PlayerActionState extends State<_Ps5PlayerAction> {
 }
 
 class _Ps5PanelOverlay extends StatelessWidget {
-  const _Ps5PanelOverlay({required this.alignment, required this.child});
+  const _Ps5PanelOverlay({
+    required this.alignment,
+    required this.onDismiss,
+    required this.child,
+  });
 
   final Alignment alignment;
+  final VoidCallback onDismiss;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    return Positioned.fill(
-      child: ColoredBox(
-        color: const Color(0x73000000),
-        child: SafeArea(
-          child: Align(alignment: alignment, child: child),
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onDismiss,
+          child: const ColoredBox(color: Color(0x73000000)),
         ),
-      ),
+        SafeArea(
+          child: Align(
+            alignment: alignment,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {},
+              child: child,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -931,16 +1070,22 @@ class _Ps5SidePanel extends StatelessWidget {
     required this.title,
     required this.onClose,
     required this.child,
+    this.autofocusClose = false,
   });
 
   final String title;
   final VoidCallback onClose;
   final Widget child;
+  final bool autofocusClose;
 
   @override
   Widget build(BuildContext context) {
+    final panelWidth = math.min(
+      460.0,
+      math.max(0.0, MediaQuery.sizeOf(context).width - 48),
+    );
     return Ps5MenuPanel(
-      width: 460,
+      width: panelWidth,
       borderRadius: 0,
       child: SizedBox(
         height: double.infinity,
@@ -965,6 +1110,7 @@ class _Ps5SidePanel extends StatelessWidget {
                     icon: Icons.close_rounded,
                     tooltip: '关闭',
                     sound: Ps5UiSound.back,
+                    autofocus: autofocusClose,
                     onPressed: onClose,
                   ),
                 ],
@@ -1114,8 +1260,11 @@ class _Ps5MenuClockState extends State<_Ps5MenuClock> {
   void initState() {
     super.initState();
     _now = _current();
-    _timer = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (mounted) setState(() => _now = _current());
+    _timer = Timer.periodic(const Duration(seconds: 15), (_) {
+      final now = _current();
+      if (mounted && (now.minute != _now.minute || now.hour != _now.hour)) {
+        setState(() => _now = now);
+      }
     });
   }
 

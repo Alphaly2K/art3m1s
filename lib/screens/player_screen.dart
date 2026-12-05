@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -53,6 +54,7 @@ import '../widgets/profiler_overlay.dart';
 
 class PlayerScreen extends ConsumerStatefulWidget {
   final String gameId;
+  final String? title;
   final String projectPath;
   final GameSource source;
   final GameEngineKind engine;
@@ -89,9 +91,13 @@ class PlayerScreen extends ConsumerStatefulWidget {
 
   final String? manifestPath;
 
+  @visibleForTesting
+  final EngineRuntime? runtimeOverride;
+
   const PlayerScreen({
     super.key,
     required this.gameId,
+    this.title,
     required this.projectPath,
     required this.source,
     this.engine = GameEngineKind.art3m1s,
@@ -114,6 +120,7 @@ class PlayerScreen extends ConsumerStatefulWidget {
     this.krkrEntryXp3 = '',
     this.katzeScriptEncoding = '',
     this.manifestPath,
+    this.runtimeOverride,
   });
 
   @override
@@ -141,6 +148,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   bool _frameInFlight = false;
   int _pixelFrameGeneration = 0;
   int? _renpyPresentedFrameGeneration;
+  (int, int)? _renpyPresentedStage;
   bool _closing = false;
   GameEntry? _activeConfig;
   Future<void>? _translationUpdate;
@@ -162,11 +170,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   late final ValueNotifier<Offset> _touchpadCursorPosition;
   bool _touchpadDragging = false;
 
-  final _keyboardNode = FocusNode();
+  final _keyboardNode = FocusNode(
+    debugLabel: 'hidden-keyboard',
+    skipTraversal: true,
+    canRequestFocus: false,
+  );
   final _keyboardCtrl = TextEditingController();
   String _keyboardLast = '';
   bool _keyboardShown = false;
   bool _engineDialogOpen = false;
+  bool _hadGameFocusSurface = false;
 
   // FPS
   final ValueNotifier<double> _fpsNotifier = ValueNotifier(0);
@@ -219,14 +232,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         Platform.isMacOS && widget.engine == GameEngineKind.art3m1s
         ? ref.read(settingsProvider).backend
         : null;
-    _bridge = EngineRuntimeFactory.create(
-      engine: widget.engine,
-      renderBackend: _artemisMacBackend ?? 3,
-      onDialogRequested: _showEngineDialog,
-      onWindowAction: _handleEngineWindowAction,
-      isRenpyFramePresented: () =>
-          _renpyPresentedFrameGeneration == _pixelFrameGeneration,
-    );
+    _bridge =
+        widget.runtimeOverride ??
+        EngineRuntimeFactory.create(
+          engine: widget.engine,
+          renderBackend: _artemisMacBackend ?? 3,
+          onDialogRequested: _showEngineDialog,
+          onWindowAction: _handleEngineWindowAction,
+          isRenpyFramePresented: () =>
+              _renpyPresentedFrameGeneration == _pixelFrameGeneration,
+        );
     if (_bridge is RenpyEngineRuntime) {
       final lifecycle = WidgetsBinding.instance.lifecycleState;
       _appActive = lifecycle == null || lifecycle == AppLifecycleState.resumed;
@@ -350,11 +365,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _sessionReadyToRun = true;
     _scheduleSharedTextureResize();
     _syncGameTicker();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !_closing && widget.sessionState.isRunning) {
-        _gameFocusNode.requestFocus();
-      }
-    });
+    _requestGameFocus();
   }
 
   @override
@@ -378,6 +389,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         _syncGameTicker();
         if (widget.sessionState.isRunning) {
           _scheduleSharedTextureResize();
+          if (_hadGameFocusSurface && !_gameFocusNode.hasFocus) {
+            _requestGameFocus();
+          }
           if (!managedVisibility) {
             _bridge.setWindowStateBits(minimized: false);
             _bridge.notifyLifecycle(2); // 回前台
@@ -446,9 +460,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       }
     } finally {
       _engineDialogOpen = false;
-      if (mounted && !_closing) {
-        _gameFocusNode.requestFocus();
-      }
+      _requestGameFocus();
     }
   }
 
@@ -464,10 +476,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   void _reportStartupFailure(String message) {
     if (!mounted || _closing) return;
-    if (_bridge is! RenpyEngineRuntime) {
-      notify(context, message);
-      return;
-    }
     if (widget.sessionState.isRunning &&
         ModalRoute.isCurrentOf(context) != false) {
       notify(context, message);
@@ -532,9 +540,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       return;
     }
     if (!_bridge.isInitialized) {
-      if (mounted) {
-        notify(context, '引擎初始化失败（${_bridge.kind.label}）');
-      }
+      _reportStartupFailure('引擎初始化失败（${_bridge.kind.label}）');
       return;
     }
     final handoff = widget.sessionHandoff;
@@ -707,8 +713,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       _bridge.shutdown();
       return;
     }
-    setState(() {});
     _startGameLoop();
+    setState(() {});
   }
 
   Future<Uint8List?> _prepareProject(GameEntry config) async {
@@ -733,12 +739,20 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       if (_bridge case final KatzeEngineRuntime runtime) {
         runtime.scriptEncoding = config.katzeScriptEncoding;
       }
-      return await _bridge.prepareProject(
+      final content = await _bridge.prepareProject(
         projectPath: runtimeProjectPath,
         isArchive: widget.source == GameSource.pfsArchive,
         environmentPatchEnabled: config.environmentPatchEnabled,
         platform: config.runtimePlatform,
       );
+      if (content == null) {
+        if (mounted && !_closing) {
+          Log.error('[Player] 项目资源挂载失败: 未找到可启动的项目入口');
+          _reportStartupFailure('项目资源挂载失败');
+        }
+        return null;
+      }
+      return content;
     } catch (error) {
       Log.error('[Player] 项目资源挂载失败: $error');
       _reportStartupFailure('项目资源挂载失败: $error');
@@ -761,7 +775,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       }
       final applied = await _bridge.setSessionState(EngineSessionState.active);
       if (!mounted || _closing || change != _sessionChanged) continue;
-      if (!applied.isRunning) return false;
+      if (!applied.isRunning) {
+        _reportStartupFailure('引擎会话启动失败（${_bridge.kind.label}）');
+        return false;
+      }
       await _applyFontOverride();
       if (!mounted || _closing || change != _sessionChanged) continue;
       _runtimeStarting = true;
@@ -1013,6 +1030,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   bool get _canSendGameInput =>
       _canRunGame &&
       (_bridge is! RenpyEngineRuntime || _bridge.isAcceptingInput);
+
+  bool get _pointerGeometryReady =>
+      _bridge is! RenpyEngineRuntime ||
+      _renpyPresentedStage == (_stageW, _stageH);
 
   bool get _usesSessionInput =>
       _bridge is RenpyEngineRuntime ||
@@ -1273,12 +1294,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           old?.dispose();
           setState(() {});
           if (runtime is RenpyEngineRuntime &&
-              _renpyPresentedFrameGeneration != generation) {
+              (_renpyPresentedFrameGeneration != generation ||
+                  _renpyPresentedStage != (w, h))) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted &&
                   _canRunGame &&
-                  generation == _pixelFrameGeneration) {
+                  generation == _pixelFrameGeneration &&
+                  _stageW == w &&
+                  _stageH == h) {
                 _renpyPresentedFrameGeneration = generation;
+                _renpyPresentedStage = (w, h);
               }
             });
           }
@@ -1344,7 +1369,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   void _closePlayer() {
     if (_closing) return;
     _closing = true;
-    _sessionChanged.complete();
+    if (!_sessionChanged.isCompleted) _sessionChanged.complete();
     _syncGameTicker();
     final onSessionEnded = widget.onSessionEnded;
     if (onSessionEnded != null) {
@@ -1352,18 +1377,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       return;
     }
     if (!mounted) return;
-    final navigator = Navigator.of(context);
-    if (_bridge is RenpyEngineRuntime) {
-      final route = ModalRoute.of(context);
-      if (route != null) {
-        if (!route.isActive) return;
-        if (!route.isCurrent) {
-          navigator.removeRoute(route);
-          return;
-        }
+    final navigator = Navigator.maybeOf(context);
+    if (navigator == null) return;
+    final route = ModalRoute.of(context);
+    if (route != null) {
+      if (!route.isActive) return;
+      if (!route.isCurrent) {
+        navigator.removeRoute(route);
+        return;
       }
     }
-    navigator.pop();
+    if (navigator.canPop()) {
+      navigator.pop();
+    }
   }
 
   void _freezeToHome() {
@@ -1395,13 +1421,30 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     SystemChrome.setPreferredOrientations(DeviceOrientation.values);
   }
 
+  void _requestGameFocus() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          _closing ||
+          _ps5MenuOpen ||
+          _engineDialogOpen ||
+          _keyboardShown ||
+          !widget.sessionState.isRunning ||
+          ModalRoute.isCurrentOf(context) == false) {
+        return;
+      }
+      _gameFocusNode.requestFocus();
+    });
+  }
+
   void _toggleKeyboard() {
     setState(() {
       _keyboardShown = !_keyboardShown;
+      _keyboardNode.canRequestFocus = _keyboardShown;
       if (_keyboardShown) {
         _keyboardNode.requestFocus();
       } else {
         _keyboardNode.unfocus();
+        _requestGameFocus();
       }
     });
   }
@@ -1416,18 +1459,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
     setState(() => _ps5MenuOpen = open);
     _syncGameTicker();
-    if (!open) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted &&
-            !_closing &&
-            !_ps5MenuOpen &&
-            (_sessionReadyToRun ||
-                (_bridge is RenpyEngineRuntime &&
-                    widget.sessionState.isRunning))) {
-          _gameFocusNode.requestFocus();
-        }
-      });
-    }
+    if (!open) _requestGameFocus();
   }
 
   Future<void> _captureScreenshot() async {
@@ -1615,7 +1647,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   Future<void> _exitBigScreenFromPlayer() async {
     if (_closing) return;
     final exited = await _desktopShell?.exitBigScreen();
-    if (exited == true && mounted && !_closing) _closePlayer();
+    if (!mounted || _closing) return;
+    if (exited == true) {
+      _closePlayer();
+    } else {
+      notify(context, '无法退出大屏模式，请重试');
+    }
   }
 
   Future<void> _closeArt3m1s() async {
@@ -1667,6 +1704,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   @override
   Widget build(BuildContext context) {
     final ps5BigScreen = widget.ps5BigScreen;
+    final displayTitle =
+        (widget.title != null && widget.title!.trim().isNotEmpty)
+        ? widget.title!
+        : widget.projectPath.split(RegExp(r'[/\\]')).last;
     final showFps = ref.watch(settingsProvider.select((s) => s.showFps));
     final showProfiler = ref.watch(
       settingsProvider.select((s) => s.debugMode && s.profilerOverlay),
@@ -1683,6 +1724,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final hasGameFrame =
         (_sharedTextureReady && _bridge.sharedTextureId != null) ||
         _frameImage != null;
+    final hasGameFocusSurface =
+        hasGameFrame ||
+        _gameLoopStarted ||
+        (ps5BigScreen && _bridge is RenpyEngineRuntime);
+    if (hasGameFocusSurface && !_hadGameFocusSurface) {
+      _hadGameFocusSurface = true;
+      _requestGameFocus();
+    } else if (!hasGameFocusSurface) {
+      _hadGameFocusSurface = false;
+    }
     final player = Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
@@ -1692,20 +1743,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             child: Stack(
               fit: StackFit.expand,
               children: [
-                if (hasGameFrame ||
-                    (ps5BigScreen && _bridge is RenpyEngineRuntime))
+                if (hasGameFocusSurface)
                   ExcludeFocus(
                     excluding: _ps5MenuOpen,
                     child: Focus(
                       focusNode: _gameFocusNode,
                       autofocus: true,
-                      onKeyEvent: (_, event) {
-                        final result = _handleKeyEvent(event);
-                        return _bridge is RenpyEngineRuntime ||
-                                _bridge is RnscripterEngineRuntime
-                            ? result
-                            : KeyEventResult.ignored;
-                      },
+                      onKeyEvent: (_, event) => _handleKeyEvent(event),
                       child: hasGameFrame
                           ? _buildCursorAwareGameView()
                           : const Center(child: CircularProgressIndicator()),
@@ -1720,23 +1764,25 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           if (showFps) _buildFpsDisplay(),
           if (showProfiler) ProfilerOverlay(snapshot: _profilerNotifier),
           if (!ps5BigScreen)
-            PlayerHud(
-              title: widget.projectPath.split(RegExp(r'[/\\]')).last,
-              showFps: showFps,
-              keyboardShown: _keyboardShown,
-              touchpadEnabled: touchpadEnabled,
-              showTouchpadToggle: Platform.isAndroid || Platform.isIOS,
-              showKeyboardToggle: Platform.isAndroid || Platform.isIOS,
-              onShowFpsChanged: (value) =>
-                  ref.read(settingsProvider.notifier).setShowFps(value),
-              onToggleKeyboard: _toggleKeyboard,
-              onTouchpadChanged: _setTouchpadEnabled,
-              onExit: _closePlayer,
+            ExcludeFocus(
+              child: PlayerHud(
+                title: displayTitle,
+                showFps: showFps,
+                keyboardShown: _keyboardShown,
+                touchpadEnabled: touchpadEnabled,
+                showTouchpadToggle: Platform.isAndroid || Platform.isIOS,
+                showKeyboardToggle: Platform.isAndroid || Platform.isIOS,
+                onShowFpsChanged: (value) =>
+                    ref.read(settingsProvider.notifier).setShowFps(value),
+                onToggleKeyboard: _toggleKeyboard,
+                onTouchpadChanged: _setTouchpadEnabled,
+                onExit: _closePlayer,
+              ),
             ),
           _buildHiddenKeyboard(),
           if (ps5BigScreen && _ps5MenuOpen)
             Ps5PlayerMenu(
-              title: widget.projectPath.split(RegExp(r'[/\\]')).last,
+              title: displayTitle,
               showFps: showFps,
               addedAt: widget.addedAt,
               lastPlayedAt: widget.lastPlayedAt,
@@ -1752,6 +1798,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               onExit: _freezeToHome,
               onScreenshot: _captureScreenshot,
               onVolumeChanged: _setMasterVolume,
+              onCloseGame: _closePlayer,
               onExitBigScreen: _exitBigScreenFromPlayer,
               onCloseApp: _closeArt3m1s,
             ),
@@ -2138,12 +2185,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   }
 
   void _tapTouchpad() {
+    if (!_pointerGeometryReady) return;
     _bridge.feedMouseButton(1, true);
     _bridge.feedMouseButton(1, false);
   }
 
   void _beginTouchpadDrag() {
-    if (_touchpadDragging) return;
+    if (_touchpadDragging || !_pointerGeometryReady) return;
     _touchpadDragging = true;
     _bridge.feedMouseButton(1, true);
   }
@@ -2174,7 +2222,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     double oy,
     double scale,
   ) {
-    if (event.kind != PointerDeviceKind.touch) return;
+    if (event.kind != PointerDeviceKind.touch ||
+        (phase == 0 && !_pointerGeometryReady)) {
+      return;
+    }
     final point = _stagePoint(event.localPosition, ox, oy, scale);
     _bridge.feedTouch(event.pointer, phase, point.dx.toInt(), point.dy.toInt());
   }
@@ -2201,7 +2252,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   /// 右键不在第二指落下时发出；等到抬起才判定是点按还是拖动。
   void _beginTwoFingerGesture() {
     if (_usesSessionInput) {
-      if (!_canSendGameInput) {
+      if (!_canSendGameInput || !_pointerGeometryReady) {
         _twoFingerGesture.reset();
         _twoFingerPointerRouting = true;
         return;
@@ -2222,7 +2273,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   void _endTwoFingerGesture({bool cancelled = false}) {
     final tapped = _twoFingerGesture.end(cancelled: cancelled);
-    if (tapped && _effectiveInputGate.twoFingerRightClick) {
+    if (tapped &&
+        _pointerGeometryReady &&
+        _effectiveInputGate.twoFingerRightClick) {
       _bridge.feedMouseButton(2, true);
       _bridge.feedMouseButton(2, false);
     }
@@ -2273,6 +2326,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       if (!_canSendGameInput) {
         _cancelledPointerButtons.addAll(pressed);
         return;
+      }
+      if (!_pointerGeometryReady) {
+        _cancelledPointerButtons.addAll(pressed.difference(_mouseButtonsDown));
       }
       pressed.removeAll(_cancelledPointerButtons);
     }
@@ -2327,6 +2383,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       // 交给 Ps5PlayerRouteGuard 统一处理，避免子节点和路由守卫重复切换。
       return KeyEventResult.ignored;
     }
+    if (defaultTargetPlatform == TargetPlatform.macOS &&
+        !releasesGameKey &&
+        HardwareKeyboard.instance.isMetaPressed) {
+      return KeyEventResult.ignored;
+    }
 
     final vk =
         _virtualKey(event.logicalKey) ??
@@ -2341,11 +2402,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                 _ => null,
               }
             : null);
+    if (!_canSendGameInput) {
+      // Keep game keys from triggering Flutter shortcuts or exiting fullscreen.
+      return vk == null ? KeyEventResult.ignored : KeyEventResult.handled;
+    }
     if (_usesSessionInput) {
-      if (!_canSendGameInput) {
-        // Keep game keys from triggering Flutter shortcuts during handoff.
-        return vk == null ? KeyEventResult.ignored : KeyEventResult.handled;
-      }
       final key = event.physicalKey;
       if (event is KeyDownEvent) {
         if (event.synthesized) return KeyEventResult.handled;

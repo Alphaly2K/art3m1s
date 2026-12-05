@@ -12,8 +12,10 @@ abstract final class Ps5UiSounds {
   static const _tickAsset = 'audio/ui_tick.wav';
   static const _confirmAsset = 'audio/ui_confirm.wav';
   static const _backAsset = 'audio/ui_back.wav';
+  static const _bootAsset = 'audio/big_screen_boot.wav';
 
   static final List<AudioPlayer> _pool = List.generate(4, (_) => AudioPlayer());
+  static final AudioPlayer _bootPlayer = AudioPlayer();
   static var _next = 0;
 
   static bool get _muted =>
@@ -28,6 +30,27 @@ abstract final class Ps5UiSounds {
 
   /// 取消、返回、关闭、退出。
   static void back() => _play(_backAsset, 0.4);
+
+  /// 大屏幕启动开场音效（独立播放器，不被列表选择音效截断）。
+  ///
+  /// 在实际开始出声时完成，过场据此起步以对齐音画；加载过慢或失败时
+  /// 不超过 [startTimeout] 即放行，避免过场被音频卡住。
+  static Future<void> boot({
+    Duration startTimeout = const Duration(milliseconds: 400),
+  }) async {
+    if (_muted) return;
+    try {
+      await _bootPlayer
+          .play(AssetSource(_bootAsset), volume: 0.78)
+          .timeout(startTimeout);
+    } catch (_) {}
+  }
+
+  /// 退出大屏或过场未播完被销毁时停止开机音效。
+  static void stopBoot() {
+    if (_muted) return;
+    unawaited(_bootPlayer.stop().catchError((_) {}));
+  }
 
   static void play(Ps5UiSound sound) {
     switch (sound) {

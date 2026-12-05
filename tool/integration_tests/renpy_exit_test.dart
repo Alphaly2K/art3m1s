@@ -13,6 +13,7 @@ import 'package:art3m1s/screens/player_screen.dart';
 import 'package:art3m1s/services/logger.dart';
 import 'package:art3m1s/shell/ps5_shell.dart';
 import 'package:art3m1s/widgets/ps5_player_menu.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -38,7 +39,11 @@ while IFS= read -r command; do
         *'"type":"frame"'*)
             while [ -e "$3/gate-frames" ] && [ ! -e "$3/send-frame" ]; do sleep 0.02; done
             if [ -e "$3/send-frame" ]; then rm "$3/send-frame"; fi
-            printf 'RNP1\001\000\000\000\001\000\000\000\377\000\000\377'
+            if [ -e "$3/wide-frame" ]; then
+                printf 'RNP1\002\000\000\000\001\000\000\000\000\377\000\377\000\377\000\377'
+            else
+                printf 'RNP1\001\000\000\000\001\000\000\000\377\000\000\377'
+            fi
             ;;
         *'"suspended":true'*)
             if [ ! -e "$3/resident" ]; then exit 17; fi
@@ -148,6 +153,96 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     }
   }, skip: !Platform.isMacOS && !Platform.isLinux);
+  testWidgets('Ren’Py accepts clicks after displaying the resized frame', (
+    tester,
+  ) async {
+    final root = await _prepareSdk(binding);
+    final project = Directory.fromUri(root.uri.resolve('resize/'));
+    File marker(String name) => File.fromUri(project.uri.resolve(name));
+    marker('game/script.rpy').createSync(recursive: true);
+    marker('resident').createSync();
+    final gate = marker('gate-frames')..createSync();
+    final firstFrame = marker('send-frame');
+    final image = find.descendant(
+      of: find.byType(PlayerScreen),
+      matching: find.byType(RawImage),
+    );
+    ui.Image? currentFrame() =>
+        tester.widgetList<RawImage>(image).firstOrNull?.image;
+    Future<void> until(bool Function() ready) async {
+      final clock = Stopwatch()..start();
+      while (!ready() && clock.elapsed < const Duration(seconds: 3)) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(ready(), isTrue);
+    }
+
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: PlayerScreen(
+            gameId: 'resize-renpy',
+            projectPath: project.path,
+            source: GameSource.directory,
+            engine: GameEngineKind.renpy,
+            translationEnabled: false,
+            translationPatchPath: '',
+            environmentPatchEnabled: false,
+            addedAt: DateTime(2026),
+          ),
+        ),
+      ),
+    );
+    final originalOnCreate = ui.Image.onCreate;
+    try {
+      firstFrame.createSync();
+      await until(() => currentFrame()?.width == 1);
+      final previous = currentFrame();
+      final center = tester.getCenter(image);
+      var clickedDuringDecode = false;
+      bool displayedOldFrame = false;
+      ui.Image.onCreate = (decoded) {
+        originalOnCreate?.call(decoded);
+        if (decoded.width != 2 || clickedDuringDecode) return;
+        clickedDuringDecode = true;
+        final displayed = image.evaluate().firstOrNull?.widget as RawImage?;
+        displayedOldFrame = identical(displayed?.image, previous);
+        binding.handlePointerEventForSource(
+          PointerDownEvent(
+            pointer: 42,
+            kind: ui.PointerDeviceKind.mouse,
+            position: center,
+            buttons: kPrimaryMouseButton,
+          ),
+          source: TestBindingEventSource.test,
+        );
+        binding.handlePointerEventForSource(
+          PointerUpEvent(
+            pointer: 42,
+            kind: ui.PointerDeviceKind.mouse,
+            position: center,
+          ),
+          source: TestBindingEventSource.test,
+        );
+      };
+      marker('wide-frame').createSync();
+      firstFrame.createSync();
+      await until(() => currentFrame()?.width == 2);
+      expect(clickedDuringDecode && displayedOldFrame, isTrue);
+      gate.deleteSync();
+      await tester.tap(image, kind: ui.PointerDeviceKind.mouse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+      await until(marker('input-drained').existsSync);
+      expect(marker('clicks').readAsLinesSync(), ['click']);
+    } finally {
+      if (gate.existsSync()) gate.deleteSync();
+      ui.Image.onCreate = originalOnCreate;
+      await binding.handleRequestAppExit();
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  }, skip: !Platform.isMacOS && !Platform.isLinux);
+
   testWidgets('Ren’Py drops stale clicks and gestures across pause', (
     tester,
   ) async {

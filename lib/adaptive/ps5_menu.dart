@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -195,16 +197,21 @@ class _Ps5ListMenuDialogState<T> extends State<_Ps5ListMenuDialog<T>> {
       setState(() => _flyoutIndex = next);
       return;
     }
-    var next = _index;
+    var cursor = _index;
+    var found = false;
     for (var step = 0; step < _leftCount; step++) {
-      final candidate = next + delta;
+      final candidate = cursor + delta;
       if (candidate < 0 || candidate >= _leftCount) break;
-      next = candidate;
-      if (_leftEnabled(next)) break;
+      cursor = candidate;
+      if (_leftEnabled(cursor)) {
+        found = true;
+        break;
+      }
     }
-    if (next != _index) Ps5UiSounds.tick();
+    if (!found || cursor == _index) return;
+    Ps5UiSounds.tick();
     setState(() {
-      _index = next;
+      _index = cursor;
       _inFlyout = false;
       _syncFlyoutIndex();
     });
@@ -304,6 +311,16 @@ class _Ps5ListMenuDialogState<T> extends State<_Ps5ListMenuDialog<T>> {
         ? _items[_index]
         : null;
     final safe = MediaQuery.paddingOf(context);
+    final availableWidth = math.max(
+      0.0,
+      MediaQuery.sizeOf(context).width - safe.horizontal - 48,
+    );
+    final leftWidth = _flyoutVisible && availableWidth < 662
+        ? (availableWidth * 0.46).clamp(160.0, 312.0)
+        : math.min(312.0, availableWidth);
+    final flyoutWidth = availableWidth < 662
+        ? (availableWidth - leftWidth - 10).clamp(160.0, 340.0)
+        : 340.0;
     return Focus(
       autofocus: true,
       onKeyEvent: _onKey,
@@ -318,7 +335,7 @@ class _Ps5ListMenuDialogState<T> extends State<_Ps5ListMenuDialog<T>> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Ps5MenuPanel(
-              width: 312,
+              width: leftWidth,
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Column(
@@ -340,55 +357,72 @@ class _Ps5ListMenuDialogState<T> extends State<_Ps5ListMenuDialog<T>> {
                       ),
                       const SizedBox(height: 4),
                     ],
-                    for (var i = 0; i < _items.length; i++) ...[
-                      if (_items[i].showTitle)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(22, 16, 22, 6),
-                          child: Text(
-                            _items[i].sectionTitle!,
-                            style: const TextStyle(
-                              color: Ps5Colors.menuMuted,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w400,
-                            ),
-                          ),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (var i = 0; i < _items.length; i++) ...[
+                              if (_items[i].showTitle)
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    22,
+                                    16,
+                                    22,
+                                    6,
+                                  ),
+                                  child: Text(
+                                    _items[i].sectionTitle!,
+                                    style: const TextStyle(
+                                      color: Ps5Colors.menuMuted,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w400,
+                                    ),
+                                  ),
+                                ),
+                              if (i > 0 &&
+                                  _items[i].sectionTitle != null &&
+                                  _items[i].showTitle)
+                                const Padding(
+                                  padding: EdgeInsets.symmetric(horizontal: 18),
+                                  child: Divider(
+                                    height: 1,
+                                    thickness: 0.6,
+                                    color: Color(0x22FFFFFF),
+                                  ),
+                                ),
+                              _LeftRow(
+                                key: ValueKey(
+                                  'ps5-menu-item-${_items[i].item.id}',
+                                ),
+                                label: _items[i].item.label,
+                                trailing: _items[i].item.trailing,
+                                selected: _leftActive && i == _index,
+                                marked: i == _index,
+                                enabled: _items[i].item.enabled,
+                                destructive: _items[i].item.destructive,
+                                onHover: () {
+                                  if (_index == i && !_inFlyout) return;
+                                  setState(() {
+                                    _index = i;
+                                    _inFlyout = false;
+                                    _syncFlyoutIndex();
+                                  });
+                                },
+                                onTap: () {
+                                  setState(() {
+                                    _index = i;
+                                    _inFlyout = false;
+                                  });
+                                  _activateLeft();
+                                },
+                              ),
+                            ],
+                          ],
                         ),
-                      if (i > 0 &&
-                          _items[i].sectionTitle != null &&
-                          _items[i].showTitle)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 18),
-                          child: Divider(
-                            height: 1,
-                            thickness: 0.6,
-                            color: Color(0x22FFFFFF),
-                          ),
-                        ),
-                      _LeftRow(
-                        key: ValueKey('ps5-menu-item-${_items[i].item.id}'),
-                        label: _items[i].item.label,
-                        trailing: _items[i].item.trailing,
-                        selected: _leftActive && i == _index,
-                        marked: i == _index,
-                        enabled: _items[i].item.enabled,
-                        destructive: _items[i].item.destructive,
-                        onHover: () {
-                          if (_index == i && !_inFlyout) return;
-                          setState(() {
-                            _index = i;
-                            _inFlyout = false;
-                            _syncFlyoutIndex();
-                          });
-                        },
-                        onTap: () {
-                          setState(() {
-                            _index = i;
-                            _inFlyout = false;
-                          });
-                          _activateLeft();
-                        },
                       ),
-                    ],
+                    ),
                     if (widget.footerLabel != null) ...[
                       const SizedBox(height: 18),
                       Padding(
@@ -424,38 +458,40 @@ class _Ps5ListMenuDialogState<T> extends State<_Ps5ListMenuDialog<T>> {
             if (current != null && _flyoutVisible) ...[
               const SizedBox(width: 10),
               Ps5MenuPanel(
-                width: 340,
+                width: flyoutWidth,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (var i = 0; i < current.item.choices.length; i++)
-                        Ps5MenuChoiceRow(
-                          key: ValueKey(
-                            _inFlyout && i == _flyoutIndex
-                                ? 'ps5-flyout-selected'
-                                : 'ps5-menu-choice-$i',
-                          ),
-                          label: current.item.choices[i].label,
-                          caption: current.item.choices[i].caption,
-                          selected: _inFlyout && i == _flyoutIndex,
-                          checked:
-                              current.item.choices[i].value ==
-                              current.item.value,
-                          onHover: () => setState(() {
-                            _inFlyout = true;
-                            _flyoutIndex = i;
-                          }),
-                          onTap: () {
-                            setState(() {
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var i = 0; i < current.item.choices.length; i++)
+                          Ps5MenuChoiceRow(
+                            key: ValueKey(
+                              _inFlyout && i == _flyoutIndex
+                                  ? 'ps5-flyout-selected'
+                                  : 'ps5-menu-choice-$i',
+                            ),
+                            label: current.item.choices[i].label,
+                            caption: current.item.choices[i].caption,
+                            selected: _inFlyout && i == _flyoutIndex,
+                            checked:
+                                current.item.choices[i].value ==
+                                current.item.value,
+                            onHover: () => setState(() {
                               _inFlyout = true;
                               _flyoutIndex = i;
-                            });
-                            _activateFlyout();
-                          },
-                        ),
-                    ],
+                            }),
+                            onTap: () {
+                              setState(() {
+                                _inFlyout = true;
+                                _flyoutIndex = i;
+                              });
+                              _activateFlyout();
+                            },
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -482,37 +518,50 @@ class _Ps5MenuPlacementDelegate extends SingleChildLayoutDelegate {
   @override
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
     return BoxConstraints(
-      maxWidth: constraints.maxWidth,
-      maxHeight: constraints.maxHeight,
+      maxWidth: math.max(
+        0.0,
+        constraints.maxWidth - safePadding.horizontal - _margin * 2,
+      ),
+      maxHeight: math.max(
+        0.0,
+        constraints.maxHeight - safePadding.vertical - _margin * 2,
+      ),
     );
   }
 
   @override
   Offset getPositionForChild(Size size, Size childSize) {
+    final minX = safePadding.left + _margin;
+    final maxX = math.max(
+      minX,
+      size.width - safePadding.right - _margin - childSize.width,
+    );
+    final minY = safePadding.top + _margin;
+    final maxY = math.max(
+      minY,
+      size.height - safePadding.bottom - _margin - childSize.height,
+    );
     if (anchor == null) {
       return Offset(
-        (size.width - childSize.width) / 2,
-        (size.height - childSize.height) / 2,
+        ((size.width - childSize.width) / 2).clamp(math.min(minX, maxX), maxX),
+        ((size.height - childSize.height) / 2).clamp(
+          math.min(minY, maxY),
+          maxY,
+        ),
       );
     }
 
     var x = anchor!.right + _gap;
-    if (x + childSize.width > size.width - _margin) {
+    if (x + childSize.width > size.width - safePadding.right - _margin) {
       x = anchor!.left - _gap - childSize.width;
     }
-    final maxX = size.width > childSize.width
-        ? size.width - childSize.width
-        : 0.0;
-    x = x.clamp(_margin < maxX ? _margin : 0.0, maxX);
+    x = x.clamp(math.min(minX, maxX), maxX);
 
     var y = anchor!.top;
-    if (y + childSize.height > size.height - _margin) {
-      y = size.height - childSize.height - _margin;
+    if (y + childSize.height > size.height - safePadding.bottom - _margin) {
+      y = size.height - safePadding.bottom - _margin - childSize.height;
     }
-    final maxY = size.height > childSize.height
-        ? size.height - childSize.height
-        : 0.0;
-    y = y.clamp(_margin < maxY ? _margin : 0.0, maxY);
+    y = y.clamp(math.min(minY, maxY), maxY);
     return Offset(x, y);
   }
 
